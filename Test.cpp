@@ -1,5 +1,6 @@
 // Simulated data only. Nothing here reads the game or sends input.
 #include "poe_stashie.cpp"
+#include "imgui/imgui_internal.h"
 #include <iostream>
 #include <set>
 #define CHECK(x) if (!(x)) { std::cerr << "FAILED line " << __LINE__ << ": " << #x << std::endl; return 1; }
@@ -62,7 +63,7 @@ struct Sim {
     static void reset() {
         clock = 5000; keys.clear(); mouse = {7, 9}; state = {}; room.clear(); moved.clear();
         plainClicks = tabClicks = arrows = dropClicks = 0; tabsFrozen = shiftSeen = false;
-        state.active = state.bagKnown = state.bagOpen = true;
+        state.active = state.bagKnown = state.bagOpen = state.pricesLoaded = true;
         state.gridX = 1000; state.gridY = 500; state.cell = 50; state.stashStatus = 4; state.activeTab = 0; state.area = 1;
         const char* names[] = {"Dump", "Currency", "S3", "S4"};
         for (int i = 0; i < 4; ++i) { Tab t; t.index = i; t.name = names[i]; t.onScreen = i < 3; t.x = 100.f * i; t.y = 10; t.w = 80; t.h = 20; state.tabs.push_back(t); }
@@ -123,7 +124,7 @@ static int ruleTests() {
     CHECK(decide({all}, item("Metadata/Items/New/NewThing", "New", 1)) == 0);
     auto quest = jewel; quest.group = Group::Quest; CHECK(decide({all}, quest) == -1);
     CHECK(decide(starterRules(), jewel) == -1);            // nothing moves before a tab is chosen
-    CHECK(decide(starterRules(), item(pathOf("currencyritualsplinter").c_str(), "Scroll of Wisdom", 1)) == 0);
+    CHECK(decide(starterRules(), item(pathOf("currencyritualsplinter").c_str(), "Scroll of Wisdom", 1)) == 3);
 
     std::vector<Tab> tabs(4);
     const char* names[] = {"A", "S3", "S3", "B"};
@@ -141,6 +142,87 @@ static int ruleTests() {
     return 0;
 }
 
+static int specialRuleTests() {
+    const auto none = [](int, int) { return false; };
+    const auto currency = [](const char* name, int x, float price, int stack = 1) {
+        auto i = item(pathOf("currencyritualsplinter").c_str(), name, x, 0, stack); i.price = price; return i;
+    };
+    const auto waystone = [](int x, int affixes, int rarity, int effectiveness, int tier = 15) {
+        auto i = item(pathOf(("mapkeytier" + std::to_string(tier)).c_str()).c_str(), "Waystone", x, 0, 1, 2);
+        i.affixes = affixes; i.itemRarity = rarity; i.effectiveness = effectiveness; return i;
+    };
+    std::vector<Tab> tabs(1); tabs[0].index = 0; tabs[0].name = "S3";
+    // The first fitting rule from the top decides, and "Keep in bag" ends the search.
+    auto jewel = item(pathOf("jeweldex").c_str(), "Emerald", 1, 0, 1, 2);
+    auto hidden = jewel; hidden.identified = false;
+    std::vector<Rule> rules{unidentifiedRule(), to(Group::Jewels, "S3", 0)};
+    CHECK(decide(rules, hidden) == 0 && makePlan({hidden}, rules, tabs, none).kept == 1);
+    CHECK(decide(rules, jewel) == 1 && makePlan({jewel}, rules, tabs, none).steps.size() == 1);
+    std::swap(rules[0], rules[1]);
+    CHECK(decide(rules, hidden) == 0 && makePlan({hidden}, rules, tabs, none).steps.size() == 1);
+
+    // For Sell: 3 Chaos by default, the whole stack counts, no known price never fits.
+    rules = {sellRule(), to(Group::Currency, "S3", 0)};
+    CHECK(decide(rules, currency("Omen", 1, 120)) == 0 && decide(rules, currency("Exactly", 1, 3)) == 0);
+    CHECK(decide(rules, currency("Cheap", 1, 2.9f)) == 1 && decide(rules, currency("Unknown", 1, -1, 5000)) == 1);
+    CHECK(decide(rules, currency("Stack", 1, .5f, 6)) == 0 && decide(rules, currency("Stack", 1, .5f, 5)) == 1);
+    rules[0].wholeStack = false; CHECK(decide(rules, currency("Stack", 1, .5f, 6)) == 1);
+    rules[0].priceMin = 0; CHECK(decide(rules, currency("Unknown", 1, -1)) == 1);
+
+    // Waystones: exactly the best one stays.
+    auto stays = [&](const std::vector<Item>& bag, auto isProtected) {
+        std::string out;
+        for (auto& v : judge(bag, {mappingRule()}, tabs, isProtected)) out += v.fate == Fate::BestWaystone ? 'B' : v.fate == Fate::Moves ? '.' : v.fate == Fate::Kept ? 'K' : 'P';
+        return out;
+    };
+    CHECK(stays({waystone(1, 4, 90, 90), waystone(2, 6, 0, 0, 1), waystone(3, 5, 99, 99)}, none) == ".B.");
+    CHECK(stays({waystone(1, 6, 20, 90), waystone(2, 6, 30, 0), waystone(3, 6, 29, 99)}, none) == ".B.");
+    CHECK(stays({waystone(1, 6, 30, 10), waystone(2, 6, 30, 11)}, none) == ".B");
+    CHECK(stays({waystone(1, 6, 30, 10), waystone(2, 6, 30, 10)}, none) == "B.");
+    CHECK(stays({waystone(1, 0, 0, 0)}, none) == "B");
+    auto unread = waystone(3, 0, 0, 0); unread.detailsRead = false;
+    CHECK(stays({waystone(1, 6, 0, 0), waystone(2, 5, 0, 0), unread}, none) == "B.K");
+    CHECK(stays({waystone(0, 6, 0, 0), waystone(1, 5, 0, 0)}, [](int x, int) { return x == 0; }) == "P.");
+    CHECK(stays({waystone(0, 5, 0, 0), waystone(1, 6, 0, 0), waystone(2, 4, 0, 0)}, [](int x, int) { return x == 0; }) == "PB.");
+    // An unidentified waystone is kept by its own rule and does not compete. New installs start this way.
+    auto closed = waystone(1, 6, 0, 0); closed.identified = false;
+    const auto plan = makePlan({closed, waystone(2, 3, 0, 0), waystone(3, 2, 0, 0)}, starterRules(), tabs, none);
+    CHECK(plan.kept == 2 && plan.steps.size() == 1 && plan.steps[0].item.x == 3 && plan.steps[0].tab == -1);
+    std::cout << "PASS - rule order, Unidentified, For Sell and Waystones (Mapping)\n";
+    return 0;
+}
+
+// A settings file as 0.1.0 wrote it.
+static std::string oldFile(const std::vector<Rule>& rules, int offsetX) {
+    Options o; o.rules = rules; o.offsetX = offsetX;
+    auto j = toJson(o);
+    j.erase("settings_version");
+    for (auto& r : j["rules"]) for (auto key : {"by_price", "price_min_chaos", "price_whole_stack", "keep_best_waystone"}) r.erase(key);
+    return j.dump();
+}
+static int updateTests() {
+    auto names = [](const Options& o) { std::string s; for (auto& r : o.rules) s += r.name + ","; return s; };
+    Rule scroll; scroll.name = "Scrolls"; scroll.nameHas = "Scroll"; scroll.action = Action::Keep;
+    const auto jewels = to(Group::Jewels, "S3", 2, "S4", 3);
+    auto maps = to(Group::Waystones, "Maps", 1);
+    {
+        Options o; CHECK(fromJson(oldFile({scroll, jewels, maps}, 130), o));
+        CHECK(names(o) == "Unidentified,Waystones (Mapping),For Sell,Scrolls,Jewels,Waystones," && o.offsetX == 0);
+        CHECK(o.rules[3] == scroll && o.rules[4] == jewels && o.rules[5] == maps);
+        CHECK(o.rules[1].keepBest && o.rules[1].action == Action::Tab && o.rules[1].tab == maps.tab);   // the chosen tab survives
+        Options again; CHECK(fromJson(toJson(o).dump(), again) && again == o);                         // only once
+        o.rules.erase(o.rules.begin()); CHECK(fromJson(toJson(o).dump(), again) && again == o);         // a deleted rule stays deleted
+    }
+    {   // A more specific waystone rule stays in front, and a moved button stays where it is.
+        auto high = to(Group::Waystones, "High", 4); high.name = "High"; high.tierMin = 15;
+        Options o; CHECK(fromJson(oldFile({high, jewels}, 90), o));
+        CHECK(names(o) == "Unidentified,For Sell,High,Waystones (Mapping),Jewels," && o.offsetX == 90);
+        CHECK(o.rules[3].action == Action::Affinity);
+    }
+    std::cout << "PASS - update from 0.1.0 keeps rules, tabs and a moved button\n";
+    return 0;
+}
+
 static int settingsTests() {
     auto dir = std::filesystem::current_path() / L"settings-t\u00e4st";
     Settings a;
@@ -153,7 +235,7 @@ static int settingsTests() {
     { std::ofstream(Settings::file(dir)) << "{ broken"; }
     b.load(dir); CHECK(!b.error.empty() && !b.save(dir));  // rules are never overwritten by defaults
     Options o;
-    CHECK(fromJson(R"({"click_delay_ms":-5,"run_key":"x","rules":[{"groups":["future"],"action":"tab"},{"groups":["jewels"],"action":"nonsense"}]})", o));
+    CHECK(fromJson(R"({"settings_version":2,"click_delay_ms":-5,"run_key":"x","rules":[{"groups":["future"],"action":"tab"},{"groups":["jewels"],"action":"nonsense"}]})", o));
     CHECK(o.clickDelay == 10 && o.runKey == 0 && !o.rules[0].enabled && o.rules[1].action == Action::NotSet);
     CHECK(fromJson("{}", o) && !fromJson("[]", o));
     std::cout << "PASS - settings and damaged files\n";
@@ -255,7 +337,8 @@ static int runTests() {
 namespace mock {
 std::atomic<int> foreground{1}, menu{0}, stash{1}, crash{0}, scans{0};
 int wantsInput = 0;
-std::string jewel, ring;
+std::atomic<int> priceState{1}, lookups{0};
+std::string jewel, ring, way, currency;
 void (*frame)(void*) = nullptr;
 void* frameData = nullptr;
 HostAbi host(void* imgui) {
@@ -286,9 +369,24 @@ HostAbi host(void* imgui) {
             i.path_addr = reinterpret_cast<uintptr_t>(path.c_str()); i.base_type_name_addr = reinterpret_cast<uintptr_t>(name);
             cb(&i, u);
         };
-        add(jewel, "Emerald", 1); add(jewel, "Sapphire", 2); add(ring, "Iron Ring", 3); add(jewel, "Protected", 0);
+        add(jewel, "Emerald", 1); add(jewel, "Sapphire", 2); add(ring, "Iron Ring", 3); add(jewel, "Protected", 0); add(way, "Waystone", 4);
+        add(currency, "Splinter", 5);
     };
-    h.inventory.read_item_mods_summary = [](uintptr_t, ItemModsSummaryAbi* s) -> int32_t { *s = {}; s->rarity = 2; s->item_level = 82; s->is_identified = 1; s->valid = 1; return 1; };
+    // Currency answers "not identified" here, and must still not count as unidentified.
+    h.inventory.read_item_mods_summary = [](uintptr_t a, ItemModsSummaryAbi* s) -> int32_t {
+        *s = {}; s->rarity = a == 105 ? 0 : 2; s->item_level = 82; s->is_identified = a != 102 && a != 105; s->valid = 1; return 1;
+    };
+    h.inventory.enumerate_item_mods_by_entity = [](uintptr_t a, auto cb, void* u) {
+        ModAbi m{}; if (a == 104) for (int i = 0; i < 6; ++i) cb(&m, PSDK_MOD_KIND_EXPLICIT, u);
+    };
+    h.read_item_aggregated_stats = [](uintptr_t, int32_t* out, int32_t) -> int32_t { const int v[] = {8103, 45, 8106, 12, 5, 1}; std::copy(v, v + 6, out); return 3; };
+    h.prices.get_status = [](PriceStatusAbi* s) { *s = {}; s->loaded = priceState; };
+    // The ring is a rare whose base carries a unique's price, the splinter is worth 120 Chaos.
+    h.lookup_price_by_item = [](uintptr_t a, PriceResultAbi* r, char* name, int32_t n) -> int32_t {
+        ++lookups; *r = {}; strcpy_s(name, n, "x");
+        if (a != 103 && a != 105) return 0;
+        r->found = 1; r->chaos = 120; strcpy_s(r->category, a == 103 ? "accessory" : "ritual"); return 1;
+    };
     h.enumerate_stash_tabs = [](int32_t domain, PsdkStashTabVisitorFn cb, void* u, StashTabAbi* toggle) -> int32_t {
         *toggle = {}; toggle->name = "";
         if (domain != PSDK_STASH_DOMAIN_OWN || !stash) return -1;
@@ -302,8 +400,9 @@ HostAbi host(void* imgui) {
 
 static int pluginTests() {
     using namespace mock;
-    jewel = pathOf("jeweldex"); ring = pathOf("fourring1");
+    jewel = pathOf("jeweldex"); ring = pathOf("fourring1"); way = pathOf("mapkeytier15"); currency = pathOf("currencyritualsplinter");
     auto dir = std::filesystem::current_path() / L"plugin-t\u00e4st";
+    std::filesystem::remove_all(dir);          // nothing left from an earlier run
     std::filesystem::create_directories(dir);
     auto* imgui = ImGui::CreateContext();
     auto& io = ImGui::GetIO();
@@ -324,8 +423,19 @@ static int pluginTests() {
             frame(frameData);
         };
         auto until = [&](auto done) { for (int i = 0; i < 300 && !done(); ++i) { draw(i % 2 == 0); Sleep(10); } return done(); };
-        CHECK(until([&] { auto s = p.reader.latest(); return s && s->bagOpen && s->bag.size() == 4 && s->activeTab == 0; }));
-        { auto s = p.reader.latest(); CHECK(s->bag[0].group == Group::Jewels && s->bag[0].rarity == 2 && s->bag[0].level == 82); }
+        CHECK(until([&] { auto s = p.reader.latest(); return s && s->bagOpen && s->bag.size() == 6 && s->activeTab == 0; }));
+        { auto s = p.reader.latest(); CHECK(s->bag[0].group == Group::Jewels && s->bag[0].rarity == 2 && s->bag[0].level == 82);
+          CHECK(s->bag[0].identified && !s->bag[1].identified && s->bag[5].identified);
+          CHECK(s->bag[2].price < 0 && s->bag[0].price < 0 && s->bag[5].price == 120 && s->pricesLoaded);
+          CHECK(s->bag[4].affixes == 6 && s->bag[4].itemRarity == 45 && s->bag[4].effectiveness == 12); }
+        draw(false);
+        {   // By default the button starts at the left edge of the bag, above it.
+            auto* w = ImGui::FindWindowByName("##poe_stashieButton");
+            CHECK(w && w->Pos.x == 600 && w->Pos.y + w->Size.y < 400 && w->Pos.y > 340);
+        }
+        priceState = 0; CHECK(until([&] { return p.reader.latest()->bag[5].price < 0; }));
+        priceState = 1; CHECK(until([&] { auto s = p.reader.latest(); return s && s->bag.size() == 6 && s->bag[5].price == 120; }));
+        { const int n = lookups; Sleep(500); CHECK(lookups == n); }      // prices are not asked for on every reading
         CHECK(until([&] { return p.settings.opt.knownTabs == std::vector<std::string>{"Dump", "S3"}; }));
         p.settings.opt.rules = {to(Group::Jewels, "S3", 1)};
         p.settings.opt.previewOnly = true;                 // the tests never send input
@@ -335,7 +445,7 @@ static int pluginTests() {
         for (auto& e : std::filesystem::directory_iterator(dir / "dumps")) file = e.path();
         std::ifstream in(file, std::ios::binary);
         auto j = json::parse(in, nullptr, false);
-        CHECK(j.is_object() && j["reading"]["bag"].size() == 4 && j["reading"]["tabs"][1]["name"] == "S3" && j["reading"]["bag"][0]["rule"] == "Jewels");
+        CHECK(j.is_object() && j["reading"]["bag"].size() == 6 && j["reading"]["bag"][5]["price_chaos"] == 120 && j["reading"]["tabs"][1]["name"] == "S3" && j["reading"]["bag"][0]["rule"] == "Jewels");
         p.previewUntil = p.messageUntil = 0; draw(true); CHECK(shapes == 0);
         p.settings.opt.showTargets = true; draw(false); CHECK(shapes > 0);
         foreground = 0; draw(false); CHECK(shapes == 0); foreground = 1;
@@ -357,7 +467,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.1.0");
+    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.2.0");
     auto made = reinterpret_cast<Plugin* (*)()>(GetProcAddress(dll, "CreatePlugin"))();
     CHECK(made && std::string(made->GetName()) == "poe_stashie");
     reinterpret_cast<void (*)(Plugin*)>(GetProcAddress(dll, "DestroyPlugin"))(made);
@@ -365,4 +475,4 @@ static int pluginTests() {
     std::cout << "PASS - reading, drawing, preview, dump file, disable, older host and DLL exports\n";
     return 0;
 }
-int main() { return ruleTests() || settingsTests() || runTests() || pluginTests(); }
+int main() { return ruleTests() || specialRuleTests() || updateTests() || settingsTests() || runTests() || pluginTests(); }

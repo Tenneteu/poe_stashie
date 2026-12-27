@@ -5,6 +5,15 @@
 #include "Button.h"
 
 namespace stashie {
+inline std::string chaosText(float v) {
+    char b[32];
+    snprintf(b, sizeof(b), v < 10 ? "%.1f" : "%.0f", v);
+    return b;
+}
+inline void chaosInput(const char* label, float& v) {
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
+    if (ImGui::InputFloat(label, &v, 1, 10, "%.1f")) v = v >= 0 ? std::min(v, 1e7f) : 0;
+}
 inline std::string keyName(int key) {
     if (!key) return "not set";
     char name[64]{};
@@ -110,6 +119,11 @@ private:
                 ImGui::TableNextColumn(); ImGui::Checkbox("##on", &r.enabled);
                 ImGui::TableNextColumn();
                 if (ImGui::Selectable((r.name + "##name").c_str(), m_selected == n)) m_selected = m_selected == n ? -1 : n;
+                if (r.byPrice) {
+                    chaosInput("Chaos or more", r.priceMin);
+                    if (s && s->active && !s->pricesLoaded) ImGui::TextWrapped("POEFixer has no prices yet, so this rule fits nothing.");
+                }
+                if (r.keepBest) ImGui::TextDisabled("the best one stays in the bag");
                 ImGui::TableNextColumn(); if (hits[n]) ImGui::Text("%d", hits[n]); else ImGui::TextDisabled("0");
                 ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-FLT_MIN); destination(r);
                 ImGui::TableNextColumn();
@@ -169,6 +183,15 @@ private:
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
         if (ImGui::InputInt("Stack of at least", &r.stackMin)) r.stackMin = std::clamp(r.stackMin, 0, 100000);
         ImGui::TextDisabled("0 = no limit");
+        ImGui::Checkbox("Only items with a known price of at least", &r.byPrice);
+        if (r.byPrice) {
+            ImGui::SameLine(); chaosInput("Chaos", r.priceMin);
+            ImGui::Checkbox("Count the value of the whole stack", &r.wholeStack);
+        }
+        if (r.groups & bit(Group::Waystones)) {
+            ImGui::Checkbox("Keep the best waystone in the bag", &r.keepBest);
+            if (r.keepBest) ImGui::TextWrapped("The best one has the most modifiers. If several have the same number, item rarity decides, then monster effectiveness, then tier.");
+        }
         tri("Identified", r.identified); ImGui::SameLine(); tri("Corrupted", r.corrupted);
         if (r.action == Action::Tab) {
             const auto now = r.overflow.set() ? r.overflow.name + missing(r.overflow) : std::string("None");
@@ -198,21 +221,22 @@ private:
             }
         ImGui::SeparatorText("Items in your bag");
         if (!s || !s->bagOpen) { ImGui::TextDisabled("Open your inventory in game to see how each item is sorted."); return; }
-        if (!ImGui::BeginTable("##items", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) return;
-        for (auto title : {"Item", "Group", "Rule", "Goes to"}) ImGui::TableSetupColumn(title);
+        if (!ImGui::BeginTable("##items", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) return;
+        for (auto title : {"Item", "Group", "Chaos", "Rule", "Goes to"}) ImGui::TableSetupColumn(title);
         ImGui::TableHeadersRow();
-        for (auto& i : s->bag) {
-            const int n = decide(o.rules, i);
-            const auto one = makePlan({i}, o.rules, m_tabs, [&](int x, int y) { return o.isProtected(x, y); });
+        const auto verdicts = judge(s->bag, o.rules, m_tabs, [&](int x, int y) { return o.isProtected(x, y); });
+        for (size_t k = 0; k < s->bag.size(); ++k) {
+            const auto& i = s->bag[k];
+            const auto& v = verdicts[k];
+            const int n = v.rule;
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted((i.unique.empty() ? i.name : i.unique + ", " + i.name).c_str());
             ImGui::TableNextColumn(); ImGui::TextUnformatted(groupLabel(i.group));
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(i.price < 0 ? "-" : chaosText(i.value(true)).c_str());
             ImGui::TableNextColumn(); ImGui::TextUnformatted(n < 0 ? "none" : o.rules[n].name.c_str());
             ImGui::TableNextColumn();
-            if (one.protectedCells) ImGui::TextUnformatted("stays, protected cell");
-            else if (one.missingTab) ImGui::TextUnformatted("stays, tab not found");
-            else if (one.steps.empty()) ImGui::TextUnformatted("stays");
-            else ImGui::TextUnformatted(one.steps[0].tab < 0 ? "game affinity" : o.rules[n].tab.name.c_str());
+            ImGui::TextUnformatted(v.fate == Fate::ProtectedCell ? "stays, protected cell" : v.fate == Fate::MissingTab ? "stays, tab not found"
+                : v.fate == Fate::BestWaystone ? "stays, best waystone" : v.fate != Fate::Moves ? "stays" : v.tab < 0 ? "game affinity" : o.rules[n].tab.name.c_str());
         }
         ImGui::EndTable();
     }

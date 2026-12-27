@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace stashie {
@@ -97,6 +98,9 @@ struct Item {
     int rarity = -1;       // 0 normal, 1 magic, 2 rare, 3 unique, -1 none or unknown
     int level = 0, tier = 0;
     bool identified = true, corrupted = false, detailsRead = false;
+    float price = -1;                                      // Chaos for one, -1 = no known price
+    int affixes = 0, itemRarity = 0, effectiveness = 0;    // waystones: explicit modifiers and their totals in percent
+    float value(bool wholeStack) const { return price < 0 ? -1.f : price * static_cast<float>(wholeStack ? std::max(1, stack) : 1); }
     bool sameAs(const Item& o) const { return address == o.address && x == o.x && y == o.y && path == o.path; }
 };
 // Fills class, group and waystone tier from path and name.
@@ -135,6 +139,9 @@ struct Rule {
     int rarities = 0;              // bit per rarity, 0 = any
     int levelMin = 0, levelMax = 0, tierMin = 0, tierMax = 0, stackMin = 0;   // 0 = no limit
     int identified = 0, corrupted = 0;       // 0 any, 1 yes, 2 no
+    bool byPrice = false, wholeStack = true; // only items worth at least priceMin
+    float priceMin = 3;                      // Chaos
+    bool keepBest = false;                   // of the waystones this rule gets, the best one stays in the bag
     Action action = Action::NotSet;
     TabRef tab, overflow;
     bool operator==(const Rule&) const = default;
@@ -169,6 +176,7 @@ inline bool matches(const Rule& r, const Item& i) {
     if (r.tierMin && i.tier < r.tierMin) return false;
     if (r.tierMax && i.tier > r.tierMax) return false;
     if (r.stackMin && i.stack < r.stackMin) return false;
+    if (r.byPrice && (i.price < 0 || i.value(r.wholeStack) < r.priceMin)) return false;
     if (r.identified && (!i.detailsRead || i.identified != (r.identified == 1))) return false;
     if (r.corrupted && (!i.detailsRead || i.corrupted != (r.corrupted == 1))) return false;
     return true;
@@ -201,6 +209,43 @@ inline int resolve(const TabRef& ref, const std::vector<Tab>& tabs) {
 }
 
 struct Step { Item item; int rule = -1; int tab = -1; int overflow = -1; };   // tab -1: the game's affinity decides
+enum class Fate { Moves, NoRule, Kept, BestWaystone, ProtectedCell, MissingTab };
+struct Verdict { int rule = -1; Fate fate = Fate::NoRule; int tab = -1, overflow = -1; };
+// Most modifiers, then item rarity, monster effectiveness and tier. Equal ones: the first in the bag.
+// The game has no item quantity on waystones.
+inline bool betterWaystone(const Item& a, const Item& b) {
+    return std::tie(a.affixes, a.itemRarity, a.effectiveness, a.tier) > std::tie(b.affixes, b.itemRarity, b.effectiveness, b.tier);
+}
+// What happens to each item of the bag, in the order of the bag.
+template <class Protected>
+std::vector<Verdict> judge(const std::vector<Item>& bag, const std::vector<Rule>& rules, const std::vector<Tab>& tabs, Protected isProtected) {
+    std::vector<Verdict> out(bag.size());
+    std::vector<int> best(rules.size(), -1);
+    for (size_t k = 0; k < bag.size(); ++k) {
+        const auto& i = bag[k];
+        auto& v = out[k];
+        v.rule = decide(rules, i);
+        if (v.rule >= 0) {
+            const auto& r = rules[static_cast<size_t>(v.rule)];
+            v.fate = r.action == Action::Keep ? Fate::Kept : Fate::Moves;
+            if (r.action == Action::Tab) {
+                v.tab = resolve(r.tab, tabs);
+                v.overflow = resolve(r.overflow, tabs);
+                if (v.tab < 0) v.fate = Fate::MissingTab;    // never guessed, never handed to a later rule
+            }
+            if (r.keepBest && i.group == Group::Waystones) {
+                auto& b = best[static_cast<size_t>(v.rule)];
+                if (!i.detailsRead) v.fate = Fate::Kept;     // it could be the best one
+                else if (b < 0 || betterWaystone(i, bag[static_cast<size_t>(b)])) b = static_cast<int>(k);
+            }
+        }
+        for (int dy = 0; dy < std::clamp(i.h, 1, 5); ++dy)
+            for (int dx = 0; dx < std::clamp(i.w, 1, 12); ++dx) if (isProtected(i.x + dx, i.y + dy)) v.fate = Fate::ProtectedCell;
+    }
+    // A waystone in a protected cell takes part: when it is the best one, no second one stays.
+    for (int b : best) if (b >= 0 && out[static_cast<size_t>(b)].fate != Fate::ProtectedCell) out[static_cast<size_t>(b)].fate = Fate::BestWaystone;
+    return out;
+}
 struct Plan {
     std::vector<Step> steps;
     int noRule = 0, kept = 0, protectedCells = 0, missingTab = 0;
@@ -208,35 +253,50 @@ struct Plan {
 template <class Protected>
 Plan makePlan(const std::vector<Item>& bag, const std::vector<Rule>& rules, const std::vector<Tab>& tabs, Protected isProtected) {
     Plan p;
-    for (auto& i : bag) {
-        bool skip = false;
-        for (int dy = 0; dy < std::clamp(i.h, 1, 5) && !skip; ++dy)
-            for (int dx = 0; dx < std::clamp(i.w, 1, 12) && !skip; ++dx) skip = isProtected(i.x + dx, i.y + dy);
-        if (skip) { ++p.protectedCells; continue; }
-        const int n = decide(rules, i);
-        if (n < 0) { ++p.noRule; continue; }
-        const auto& r = rules[static_cast<size_t>(n)];
-        if (r.action == Action::Keep) { ++p.kept; continue; }
-        Step s{i, n, -1, -1};
-        if (r.action == Action::Tab) {
-            s.tab = resolve(r.tab, tabs);
-            if (s.tab < 0) { ++p.missingTab; continue; }   // never guessed, never handed to a later rule
-            s.overflow = resolve(r.overflow, tabs);
-        }
-        p.steps.push_back(std::move(s));
+    const auto verdicts = judge(bag, rules, tabs, isProtected);
+    for (size_t k = 0; k < bag.size(); ++k) switch (const auto& v = verdicts[k]; v.fate) {
+        case Fate::Moves: p.steps.push_back({bag[k], v.rule, v.tab, v.overflow}); break;
+        case Fate::NoRule: ++p.noRule; break;
+        case Fate::Kept: case Fate::BestWaystone: ++p.kept; break;
+        case Fate::ProtectedCell: ++p.protectedCells; break;
+        case Fate::MissingTab: ++p.missingTab; break;
     }
     return p;
 }
 
-// One rule per group, without destinations: choosing a tab switches a rule on.
+inline Rule unidentifiedRule() { Rule r; r.name = "Unidentified"; r.identified = 2; r.action = Action::Keep; return r; }
+inline Rule sellRule() { Rule r; r.name = "For Sell"; r.byPrice = true; r.action = Action::Keep; return r; }
+inline Rule mappingRule() {
+    Rule r;
+    r.name = "Waystones (Mapping)"; r.groups = bit(Group::Waystones); r.keepBest = true; r.action = Action::Affinity;
+    return r;
+}
+// Rules of version 0.1.0 get the three special rules above them. Every rule and its tab stays as it was.
+inline void addSpecialRules(std::vector<Rule>& rules) {
+    auto mapping = mappingRule();
+    size_t at = 0;
+    for (size_t n = 0; n < rules.size(); ++n) {
+        const auto& r = rules[n];
+        if (!r.enabled || r.action == Action::NotSet || !(r.groups & bit(Group::Waystones))) continue;
+        Rule plain;
+        plain.name = r.name; plain.groups = bit(Group::Waystones); plain.action = r.action; plain.tab = r.tab; plain.overflow = r.overflow;
+        if (r == plain) { mapping.action = r.action; mapping.tab = r.tab; mapping.overflow = r.overflow; break; }   // keeps going where they went
+        at = n + 1;                                                    // a more specific waystone rule still comes first
+    }
+    rules.insert(rules.begin() + static_cast<std::ptrdiff_t>(at), mapping);
+    rules.insert(rules.begin() + (at ? 0 : 1), sellRule());
+    rules.insert(rules.begin(), unidentifiedRule());
+}
+
+// The special rules, then one rule per group without destination: choosing a tab switches a rule on.
 inline std::vector<Rule> starterRules() {
-    std::vector<Rule> out;
+    std::vector<Rule> out{unidentifiedRule(), mappingRule(), sellRule()};
     Rule keep;
     keep.name = "Scrolls of Wisdom"; keep.nameHas = "Scroll of Wisdom"; keep.action = Action::Keep;
     out.push_back(keep);
     for (int g = 0; g < kGroupCount; ++g) {
         const auto group = static_cast<Group>(g);
-        if (group == Group::Quest || group == Group::Other || group == Group::Unknown) continue;
+        if (group == Group::Quest || group == Group::Other || group == Group::Unknown || group == Group::Waystones) continue;
         Rule r;
         r.name = groupLabel(group);
         r.groups = bit(group);

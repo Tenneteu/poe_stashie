@@ -53,6 +53,8 @@ public:
         for (auto& [tab, b] : byTab) m_batches.push_back(std::move(b));
         m_result.planned = static_cast<int>(plan.steps.size());
         if (plan.missingTab) m_result.notes.push_back(std::to_string(plan.missingTab) + " items stay: their tab was not found");
+        if (!s.pricesLoaded && std::any_of(o.rules.begin(), o.rules.end(), [](const Rule& r) { return r.enabled && r.byPrice && r.action != Action::NotSet; }))
+            m_result.notes.push_back("no prices yet, rules with a price fitted nothing");
         m_area = s.area;
         m_origin = s.activeTab;
         m_returning = false;

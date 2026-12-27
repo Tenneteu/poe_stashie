@@ -29,6 +29,7 @@ struct Reading {
     int activeTab = -1;        // tab index, -1 when the host cannot tell
     int cursorItems = 0;       // items held on the cursor
     std::vector<InventoryInfo> inventories;
+    bool pricesLoaded = false;
     bool stashOpen() const { return stashStatus >= 0; }
 };
 using ReadingPtr = std::shared_ptr<const Reading>;
@@ -62,7 +63,15 @@ public:
     int faults() const { return m_faults; }
 
 private:
-    struct Details { ItemMods mods; uint64_t at = 0; };
+    struct Details {
+        ItemMods mods;
+        int itemRarity = 0, effectiveness = 0;
+        uint64_t at = 0, pricedAt = 0, priceRevision = 0;
+        float price = -1;
+    };
+    // Rows of the game's stat table for a waystone's totals in PoE2 1.0.1 (map_item_drop_rarity_+%_final_from_map
+    // and map_monster_potency_+%_final_from_map). A game patch can move them. They only break ties.
+    static constexpr int kStatItemRarity = 8103, kStatEffectiveness = 8106;
     const Context* m_ctx;
     std::thread m_thread;
     mutable std::mutex m_mutex;     // never held during a host call
@@ -130,7 +139,9 @@ private:
             s->bagOpen = bag->Grid.Valid && bag->Grid.CellSize > 0;
             s->gridX = bag->Grid.GridScreenX; s->gridY = bag->Grid.GridScreenY; s->cell = bag->Grid.CellSize;
         }
-        if (s->bagOpen) for (auto& i : bag->Items) s->bag.push_back(read(i));
+        s->pricesLoaded = m_ctx->Prices.GetStatus().loaded;
+        const auto revision = m_ctx->Prices.GetRevision();
+        if (s->bagOpen) for (auto& i : bag->Items) s->bag.push_back(read(i, s->pricesLoaded, revision));
         auto tabs = m_ctx->Game.EnumerateStashTabs(StashDomain::Own);
         s->stashStatus = tabs.Status;
         s->toggle = toTab(tabs.Toggle);
@@ -142,7 +153,19 @@ private:
         if (!s->bagOpen) m_details.clear();
         publish(std::move(s));
     }
-    Item read(const InventoryItem& i) {
+    // The price of one piece in Chaos, looked up by what the item is and not by its name on screen.
+    float priceOf(const Item& o, const ItemMods& mods) const {
+        std::string english;
+        auto p = m_ctx->Prices.LookupPriceByItem(o.address, &english);
+        if (english.empty() && !m_ctx->Prices.CanLookupByItem()) p = m_ctx->Prices.LookupPrice(o.unique.empty() ? o.name : o.unique);
+        if (!p.found || !(p.chaos > 0)) return -1;
+        // These categories hold unique items. A rare on the same base must not get the unique's price.
+        const auto category = lower(p.category);
+        for (auto only : {"accessory", "armour", "flask", "jewel", "map", "weapon", "sanctum"})
+            if (category == only && !(mods.Valid && mods.Rarity == 3)) return -1;
+        return p.chaos;
+    }
+    Item read(const InventoryItem& i, bool pricesLoaded, uint64_t priceRevision) {
         Item o;
         o.address = i.Address; o.x = i.SlotX; o.y = i.SlotY; o.w = i.Width; o.h = i.Height; o.stack = i.StackCount;
         o.path = i.Path; o.name = i.BaseTypeName; o.unique = i.UniqueName;
@@ -150,11 +173,29 @@ private:
         // Details are read again every second: crafting changes an item in place. Not during a run.
         auto& d = m_details[std::to_string(i.Address) + "/" + std::to_string(i.SlotX) + "/" + std::to_string(i.SlotY) + i.Path];
         const auto now = GetTickCount64();
-        if (i.Address && (!d.at || (now - d.at >= 1000 && !m_fast))) { d.mods = m_ctx->Inventory.ReadItemMods(i.Address); d.at = now; }
+        if (i.Address && (!d.at || (now - d.at >= 1000 && !m_fast))) {
+            d.mods = m_ctx->Inventory.ReadItemMods(i.Address);
+            d.at = now;
+            d.itemRarity = d.effectiveness = 0;
+            if (o.group == Group::Waystones) for (auto& [stat, value] : m_ctx->Inventory.ReadItemAggregatedStats(i.Address)) {
+                if (stat == kStatItemRarity) d.itemRarity = value;
+                if (stat == kStatEffectiveness) d.effectiveness = value;
+            }
+        }
+        if (!pricesLoaded) { d.price = -1; d.pricedAt = 0; }
+        else if (i.Address && (!d.pricedAt || d.priceRevision != priceRevision || (now - d.pricedAt >= 10000 && !m_fast))) {
+            d.price = priceOf(o, d.mods);
+            d.pricedAt = now;
+            d.priceRevision = priceRevision;
+        }
+        o.price = d.price;
         o.detailsRead = d.mods.Valid;
         if (d.mods.Valid) {
             o.level = d.mods.ItemLevel;
-            o.identified = d.mods.IsIdentified;
+            // Only magic, rare and unique items can be unidentified. Currency and the like must never count as such.
+            o.identified = d.mods.IsIdentified || !groupHasRarity(o.group) || d.mods.Rarity < 1;
+            o.affixes = static_cast<int>(d.mods.ExplicitMods.size());
+            o.itemRarity = d.itemRarity; o.effectiveness = d.effectiveness;
             o.corrupted = d.mods.IsCorrupted;
             if (groupHasRarity(o.group) && d.mods.Rarity >= 0 && d.mods.Rarity <= 3) o.rarity = d.mods.Rarity;
             for (auto* list : {&d.mods.ImplicitMods, &d.mods.ExplicitMods, &d.mods.EnchantMods})

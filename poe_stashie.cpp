@@ -187,4 +187,4 @@ struct Stashie final : Plugin {
 }
 extern "C" PLUGIN_API Plugin* CreatePlugin() { return new Stashie; }
 extern "C" PLUGIN_API void DestroyPlugin(Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_stashie","Stashie","0.1.0","Tenneteu","Sorts your bag into stash tabs by your own rules, for example all jewels into one tab, with one click on Transfer.")
+POEFIXER_PLUGIN_INFO("poe_stashie","Stashie","0.2.0","Tenneteu","Sorts your bag into stash tabs by your own rules, for example all jewels into one tab, with one click on Transfer.")

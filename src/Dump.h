@@ -16,19 +16,24 @@ inline json buildDump(const Reading* s, const Options& o, const Result* run, con
     if (s) {
         auto& r = j["reading"];
         r = {{"active", s->active}, {"bag_known", s->bagKnown}, {"bag_open", s->bagOpen}, {"grid", {s->gridX, s->gridY, s->cell}},
-             {"stash_status", s->stashStatus}, {"active_tab", s->activeTab}, {"cursor_items", s->cursorItems}, {"tab_list_toggle", tabJson(s->toggle)}};
+             {"stash_status", s->stashStatus}, {"active_tab", s->activeTab}, {"prices_loaded", s->pricesLoaded},
+             {"cursor_items", s->cursorItems}, {"tab_list_toggle", tabJson(s->toggle)}};
         r["tabs"] = json::array();
         for (auto& t : s->tabs) r["tabs"].push_back(tabJson(t));
         r["inventories"] = json::array();
         for (auto& i : s->inventories)
             r["inventories"].push_back({{"id", i.id}, {"name", i.name}, {"size", {i.w, i.h}}, {"items", i.items}, {"on_screen", i.open}});
         r["bag"] = json::array();
-        for (auto& i : s->bag) {
-            const int rule = decide(o.rules, i);
+        const auto verdicts = judge(s->bag, o.rules, s->tabs, [&](int x, int y) { return o.isProtected(x, y); });
+        constexpr const char* fates[] = {"moves", "no rule", "kept", "best waystone", "protected cell", "tab not found"};
+        for (size_t n = 0; n < s->bag.size(); ++n) {
+            const auto& i = s->bag[n];
+            const int rule = verdicts[n].rule;
             r["bag"].push_back({{"slot", {i.x, i.y}}, {"size", {i.w, i.h}}, {"stack", i.stack}, {"name", i.name}, {"unique_or_rare_name", i.unique},
                 {"path", i.path}, {"class", i.classId}, {"group", kGroups[static_cast<size_t>(i.group)].id}, {"rarity", i.rarity}, {"level", i.level},
                 {"tier", i.tier}, {"identified", i.identified}, {"corrupted", i.corrupted}, {"details_read", i.detailsRead}, {"mods", i.mods},
-                {"protected", o.isProtected(i.x, i.y)}, {"rule", rule < 0 ? "" : o.rules[rule].name}});
+                {"price_chaos", i.price}, {"affixes", i.affixes}, {"item_rarity", i.itemRarity}, {"effectiveness", i.effectiveness},
+                {"result", fates[static_cast<int>(verdicts[n].fate)]}, {"rule", rule < 0 ? "" : o.rules[rule].name}});
         }
     }
     if (run) {

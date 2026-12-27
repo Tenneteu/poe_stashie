@@ -1,4 +1,4 @@
-# Stashie 0.1.0
+# Stashie 0.2.0
 
 A POEFixer plugin for Path of Exile 2 that sorts your bag into stash tabs by your own rules. For example, all jewels go to the tab "S3" and all essences to "Essence", with one click on **Transfer**.
 
@@ -15,15 +15,25 @@ In POEFixer choose **Add from GitHub** and enter `https://github.com/Tenneteu/po
 3. Open your stash and inventory and point at the **Transfer** button above the bag. Each item that will move shows its target tab. The number on the button is the number of items.
 4. Click **Transfer**.
 
-At first nothing moves until you choose a tab. Items without a rule stay in the bag, and so do items in the left column (see **Bag**).
+At first only waystones move, by the game's affinities. Everything else waits until you choose a tab. Items without a rule stay in the bag, and so do items in the left column (see **Bag**).
+
+The button sits where Quick Stash has its own. If you use both plugins, move one of them (**Running**, "Move left or right").
 
 ## Rules
 
 The first rule from the top that fits an item decides.
 
-- **Conditions**: item group, name, class, modifier, rarity, item level, waystone tier, stack size, identified, corrupted. All of them must fit. In text fields, `a | b` means either.
+- **Conditions**: item group, name, class, modifier, rarity, item level, waystone tier, stack size, price, identified, corrupted. All of them must fit. In text fields, `a | b` means either.
 - **Goes to**: a stash tab, **Keep in bag**, or **Game affinity**, which leaves the choice to the affinities you set in the game.
 - **When the tab is full, use**: an optional second tab.
+
+Three special rules are at the top by default. You can move, change or delete them like any other rule.
+
+- **Unidentified**: unidentified items stay in the bag.
+- **Waystones (Mapping)**: waystones go where the game's affinity sends them, except the best one, which stays in the bag. The best one has the most modifiers. If several have the same number, item rarity decides, then monster effectiveness, then tier. The game has no item quantity on waystones.
+- **For Sell**: items worth at least the given number of Chaos stay in the bag. A stack counts with its total value, which you can switch off in the rule. Prices come from POEFixer (Settings, Prices). An item without a known price does not fit this rule.
+
+Rules from version 0.1.0 are kept, with these three added above them.
 
 Tabs are remembered by name. If a tab is renamed or missing, its items stay in the bag and the rule shows "not found". If several tabs share a name, the position tells them apart.
 
@@ -39,7 +49,7 @@ Do not use it together with POEFixer's own auto-stash. Close the chat before a r
 
 ## Dump files
 
-After each run, and with **Write a dump file now**, the plugin writes a file to `dumps` in its own folder: bag items, tab names, your rules and the steps of the run. The newest 40 are kept. Nothing is sent anywhere, the plugin has no network code.
+After each run, and with **Write a dump file now**, the plugin writes a file to `dumps` in its own folder: bag items, tab names, your rules and the steps of the run. The newest 40 are kept. Nothing is sent anywhere, the plugin has no network code; it asks POEFixer for prices.
 
 ## Not verified in game yet
 
@@ -48,6 +58,7 @@ The tests use a simulated stash. These points need the real game:
 - whether all tabs are listed, also in folders and out of view, and whether the open tab is reported
 - switching by a click on the tab and by the arrow keys
 - Ctrl+Shift+click to ignore affinities
+- the item rarity and monster effectiveness of waystones, whose places in the game's data can move with a patch
 - groups of items that are newer than the item table, and catalysts, which are found by their English name
 
 ## Build

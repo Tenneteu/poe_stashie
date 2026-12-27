@@ -21,7 +21,7 @@ struct Options {
     bool ignoreAffinity = true, returnToTab = true, rightClickStops = true, dumpRuns = true;
     int runKey = 0, stopKey = VK_END;
     int clickDelay = 75, afterClick = 50, cursorSettle = 20, tabSettle = 150;   // milliseconds
-    int offsetX = 130, offsetY = 0, scalePct = 100;    // to the right of Quick Stash's own button
+    int offsetX = 0, offsetY = 0, scalePct = 100;      // left edge of the bag, where Quick Stash has its button
     Options() { for (auto& row : keepCells) row[0] = true; }
     bool operator==(const Options&) const = default;
     bool isProtected(int x, int y) const { return x < 0 || y < 0 || x >= kCols || y >= kRows || keepCells[y][x]; }
@@ -34,6 +34,7 @@ struct Options {
             r.rarities &= 15;
             for (auto* v : {&r.levelMin, &r.levelMax, &r.tierMin, &r.tierMax}) *v = std::clamp(*v, 0, 100);
             r.stackMin = std::clamp(r.stackMin, 0, 100000);
+            r.priceMin = r.priceMin >= 0 ? std::min(r.priceMin, 1e7f) : 0;
             r.identified = std::clamp(r.identified, 0, 2); r.corrupted = std::clamp(r.corrupted, 0, 2);
         }
     }
@@ -46,6 +47,7 @@ inline json ruleJson(const Rule& r) {
     return {{"name", r.name}, {"enabled", r.enabled}, {"groups", groups}, {"class_contains", r.classHas}, {"name_contains", r.nameHas},
             {"mod_contains", r.modHas}, {"rarities", r.rarities}, {"level_min", r.levelMin}, {"level_max", r.levelMax},
             {"tier_min", r.tierMin}, {"tier_max", r.tierMax}, {"stack_min", r.stackMin}, {"identified", r.identified},
+            {"by_price", r.byPrice}, {"price_min_chaos", r.priceMin}, {"price_whole_stack", r.wholeStack}, {"keep_best_waystone", r.keepBest},
             {"corrupted", r.corrupted}, {"action", kActions[static_cast<int>(r.action)]}, {"tab", tabJson(r.tab)}, {"overflow", tabJson(r.overflow)}};
 }
 // A missing or wrongly typed value keeps the default.
@@ -56,6 +58,7 @@ template <class T> void get(const json& j, const char* key, T& out) {
     else if constexpr (std::is_same_v<T, int>) {
         if (it->is_number()) out = static_cast<int>(std::clamp(it->template get<double>(), -1e9, 1e9));
     }
+    else if constexpr (std::is_same_v<T, float>) { if (it->is_number()) out = static_cast<float>(std::clamp(it->template get<double>(), -1e9, 1e9)); }
     else if (it->is_string()) out = it->template get<std::string>();
 }
 inline void readTab(const json& j, const char* key, TabRef& t) {
@@ -68,6 +71,8 @@ inline Rule readRule(const json& j) {
     get(j, "mod_contains", r.modHas); get(j, "rarities", r.rarities); get(j, "level_min", r.levelMin); get(j, "level_max", r.levelMax);
     get(j, "tier_min", r.tierMin); get(j, "tier_max", r.tierMax); get(j, "stack_min", r.stackMin);
     get(j, "identified", r.identified); get(j, "corrupted", r.corrupted);
+    get(j, "by_price", r.byPrice); get(j, "price_min_chaos", r.priceMin); get(j, "price_whole_stack", r.wholeStack);
+    get(j, "keep_best_waystone", r.keepBest);
     readTab(j, "tab", r.tab); readTab(j, "overflow", r.overflow);
     std::string action;
     get(j, "action", action);
@@ -93,8 +98,9 @@ inline constexpr BoolField kBools[] = {{"preview_only", &Options::previewOnly}, 
     {"show_button", &Options::showButton}, {"ignore_affinity", &Options::ignoreAffinity}, {"return_to_tab", &Options::returnToTab},
     {"right_click_stops", &Options::rightClickStops}, {"dump_runs", &Options::dumpRuns}};
 
+inline constexpr int kSettingsVersion = 2;   // files of 0.1.0 have no version
 inline json toJson(const Options& o) {
-    json j;
+    json j{{"settings_version", kSettingsVersion}};
     for (auto& f : kInts) j[f.key] = o.*f.field;
     for (auto& f : kBools) j[f.key] = o.*f.field;
     j["keep_cells"] = o.keepCells;
@@ -119,6 +125,12 @@ inline bool fromJson(const std::string& text, Options& o) {
     if (auto it = j.find("rules"); it != j.end() && it->is_array()) {
         o.rules.clear();
         for (auto& r : *it) if (r.is_object()) o.rules.push_back(readRule(r));
+    }
+    int version = 1;
+    get(j, "settings_version", version);
+    if (version < 2) {
+        if (j.contains("rules") && j["rules"].is_array()) addSpecialRules(o.rules);
+        if (o.offsetX == 130) o.offsetX = 0;     // the old default; a place the player chose stays
     }
     o.clamp();
     return true;
