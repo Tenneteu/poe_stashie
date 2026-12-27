@@ -1,0 +1,2 @@
+- `quickstash`: `ItemClasses` from https://github.com/POEFixer/QuickStash (1.5.4), unchanged, GPL-3.0. After a game patch, copy the new `ItemClasses.generated.h` from there.
+- `nlohmann`: JSON for Modern C++ 3.12.0, https://github.com/nlohmann/json, MIT.

@@ -1,0 +1,60 @@
+// Local dump files: what the plugin read, what it decided and what a run did.
+//
+// Copyright (C) Tenneteu. Licensed under the GNU General Public License v3.0 (see LICENSE).
+#pragma once
+#include "Runner.h"
+
+namespace stashie {
+inline json tabJson(const Tab& t) {
+    return {{"index", t.index}, {"name", t.name}, {"active", t.active}, {"on_screen", t.onScreen}, {"rect", {t.x, t.y, t.w, t.h}}};
+}
+inline json buildDump(const Reading* s, const Options& o, const Result* run, const char* reason, const char* version, int faults) {
+    json j{{"plugin", "poe_stashie"}, {"version", version}, {"reason", reason}, {"read_failures", faults}};
+    auto options = toJson(o);
+    options.erase("known_tabs");
+    j["settings"] = options;
+    if (s) {
+        auto& r = j["reading"];
+        r = {{"active", s->active}, {"bag_known", s->bagKnown}, {"bag_open", s->bagOpen}, {"grid", {s->gridX, s->gridY, s->cell}},
+             {"stash_status", s->stashStatus}, {"active_tab", s->activeTab}, {"cursor_items", s->cursorItems}, {"tab_list_toggle", tabJson(s->toggle)}};
+        r["tabs"] = json::array();
+        for (auto& t : s->tabs) r["tabs"].push_back(tabJson(t));
+        r["inventories"] = json::array();
+        for (auto& i : s->inventories)
+            r["inventories"].push_back({{"id", i.id}, {"name", i.name}, {"size", {i.w, i.h}}, {"items", i.items}, {"on_screen", i.open}});
+        r["bag"] = json::array();
+        for (auto& i : s->bag) {
+            const int rule = decide(o.rules, i);
+            r["bag"].push_back({{"slot", {i.x, i.y}}, {"size", {i.w, i.h}}, {"stack", i.stack}, {"name", i.name}, {"unique_or_rare_name", i.unique},
+                {"path", i.path}, {"class", i.classId}, {"group", kGroups[static_cast<size_t>(i.group)].id}, {"rarity", i.rarity}, {"level", i.level},
+                {"tier", i.tier}, {"identified", i.identified}, {"corrupted", i.corrupted}, {"details_read", i.detailsRead}, {"mods", i.mods},
+                {"protected", o.isProtected(i.x, i.y)}, {"rule", rule < 0 ? "" : o.rules[rule].name}});
+        }
+    }
+    if (run) {
+        auto& r = j["run"];
+        r = {{"planned", run->planned}, {"moved", run->moved}, {"stopped", run->stopped}, {"notes", run->notes}};
+        r["events"] = json::array();
+        for (auto& e : run->events) r["events"].push_back({{"ms", e.ms}, {"text", e.text}});
+    }
+    return j;
+}
+// Returns the file name, or "" when it could not be written. Keeps the newest 40 of its own files.
+inline std::string writeDump(const std::filesystem::path& plugin, const json& j) {
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char name[64];
+    snprintf(name, sizeof(name), "dump-%04d%02d%02d-%02d%02d%02d-%03d.json", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    const auto dir = plugin / "dumps";
+    if (!writeFile(dir / name, j.dump(1, ' ', false, json::error_handler_t::replace))) return {};
+    std::error_code ec;
+    std::vector<std::filesystem::path> old;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto n = it->path().filename().wstring();
+        if (n.starts_with(L"dump-") && n.ends_with(L".json")) old.push_back(it->path());
+    }
+    std::sort(old.begin(), old.end());
+    for (size_t i = 0; i + 40 < old.size(); ++i) std::filesystem::remove(old[i], ec);
+    return name;
+}
+}
