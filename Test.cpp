@@ -30,6 +30,12 @@ struct Sim {
     static inline std::vector<std::pair<std::string, int>> moved;   // item, tab
     static inline int plainClicks = 0, tabClicks = 0, arrows = 0, dropClicks = 0;
     static inline bool tabsFrozen = false, shiftSeen = false;
+    // The front window: `activate` takes effect after a moment without any window in front, as in Windows.
+    static inline Front front = Front::Game;
+    static inline uint64_t gameAt = 0;
+    static inline int activations = 0, strayInput = 0;
+    static inline bool activateWorks = true;
+    static void activate(HWND) { ++activations; if (activateWorks) { front = Front::Nobody; gameAt = clock + 60; } }
     static uint64_t now() { return clock; }
     static bool down(int k) { return keys.count(k) != 0; }
     static bool alive(HWND) { return true; }
@@ -37,6 +43,7 @@ struct Sim {
     static bool toScreen(HWND, POINT&) { return true; }
     static void move(POINT p) { mouse = p; }
     static void key(int vk, bool press) {
+        if (press && front != Front::Game) ++strayInput;
         if (press) keys.insert(vk); else keys.erase(vk);
         if (press && (vk == VK_LEFT || vk == VK_RIGHT)) {
             ++arrows;
@@ -44,6 +51,7 @@ struct Sim {
         }
     }
     static void click(POINT p) {
+        if (front != Front::Game) ++strayInput;
         for (auto& t : state.tabs) if (t.onScreen && p.x >= t.x && p.x < t.x + t.w && p.y >= t.y && p.y < t.y + t.h) {
             ++tabClicks;
             if (!tabsFrozen) state.activeTab = t.index;
@@ -63,6 +71,7 @@ struct Sim {
     static void reset() {
         clock = 5000; keys.clear(); mouse = {7, 9}; state = {}; room.clear(); moved.clear();
         plainClicks = tabClicks = arrows = dropClicks = 0; tabsFrozen = shiftSeen = false;
+        front = Front::Game; gameAt = 0; activations = strayInput = 0; activateWorks = true;
         state.active = state.bagKnown = state.bagOpen = state.pricesLoaded = true;
         state.gridX = 1000; state.gridY = 500; state.cell = 50; state.stashStatus = 4; state.activeTab = 0; state.area = 1;
         const char* names[] = {"Dump", "Currency", "S3", "S4"};
@@ -76,11 +85,14 @@ struct Sim {
         for (int i = 0; i < 60000 && r.running(); ++i) {
             clock += 8;
             if (clock >= next) {
-                auto s = std::make_shared<Reading>(state);
+                // Like the real reader, which reads nothing while neither the game nor POEFixer is in front.
+                auto s = front == Front::Game || front == Front::Poefixer ? std::make_shared<Reading>(state) : std::make_shared<Reading>();
                 s->seq = ++seq; s->askedAt = clock - 45; s->at = clock;
                 seen = s; next = clock + 64;
             }
+            if (gameAt && clock >= gameAt) { front = Front::Game; gameAt = 0; }
             each(a);
+            a.front = front;
             r.tick(seen, a);
         }
     }
@@ -324,7 +336,7 @@ static int runTests() {
         Sim::run(r, [&](Around& a) {
             if (Sim::moved.empty() || !r.running()) return;
             switch (kind) {
-                case 0: a.foreground = false; break;     case 1: a.menuOpen = true; break;
+                case 0: Sim::front = Front::Other; break;     case 1: a.menuOpen = true; break;
                 case 2: a.hostAutomation = true; break;  case 3: a.stopPressed = true; break;
                 case 4: a.area = 2; break;               case 5: Sim::keys.insert(VK_RBUTTON); break;
                 case 6: Sim::state.bagOpen = false; break; case 7: Sim::state.stashStatus = -1; break;
@@ -333,6 +345,28 @@ static int runTests() {
         });
         Sim::keys.erase(VK_RBUTTON);
         CHECK(!r.running() && !r.result().stopped.empty() && Sim::keys.empty() && Sim::moved.size() < 4);
+    }
+    {   // The click on Transfer left POEFixer's overlay in front: the game comes first, then the input.
+        fill(); Sim::front = Front::Poefixer; Runner<Sim> r;
+        CHECK(r.start(Sim::state, o, nullptr).empty()); Sim::run(r);
+        CHECK(r.done() == 4 && r.result().stopped.empty() && Sim::activations == 1 && Sim::strayInput == 0 && Sim::plainClicks == 0);
+    }
+    {   // The game cannot be brought to the front: nothing is clicked.
+        fill(); Sim::front = Front::Poefixer; Sim::activateWorks = false; Runner<Sim> r;
+        CHECK(r.start(Sim::state, o, nullptr).empty()); Sim::run(r);
+        CHECK(!r.running() && !r.result().stopped.empty() && Sim::moved.empty() && Sim::strayInput == 0 && Sim::keys.empty());
+    }
+    // A short change of the front window at any moment only pauses the run. A program that stays in front ends it.
+    for (auto who : {Front::Nobody, Front::Poefixer, Front::Other}) for (int at = 1; at < 140; at += 3) {
+        fill(); Runner<Sim> r; int n = 0;
+        CHECK(r.start(Sim::state, o, nullptr).empty());
+        Sim::run(r, [&](Around&) { if (++n == at) { Sim::front = who; Sim::gameAt = Sim::clock + 200; } });
+        CHECK(r.done() == 4 && r.result().stopped.empty() && Sim::strayInput == 0 && Sim::plainClicks == 0 && Sim::keys.empty());
+    }
+    {
+        fill(); Sim::front = Front::Other; Runner<Sim> r;
+        CHECK(r.start(Sim::state, o, nullptr).empty()); Sim::run(r);
+        CHECK(!r.running() && Sim::activations == 0 && Sim::moved.empty() && Sim::strayInput == 0 && r.result().stopped == "another program is in front");
     }
     {   // The player lets go of Ctrl in between: never a plain click.
         fill(); Runner<Sim> r; int n = 0;
@@ -488,7 +522,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.2.3");
+    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.2.4");
     auto made = reinterpret_cast<Plugin* (*)()>(GetProcAddress(dll, "CreatePlugin"))();
     CHECK(made && std::string(made->GetName()) == "poe_stashie");
     reinterpret_cast<void (*)(Plugin*)>(GetProcAddress(dll, "DestroyPlugin"))(made);

@@ -5,13 +5,15 @@
 // The paced click with a held Ctrl key follows Quick Stash's TransferState.h
 // (Copyright (C) Omer Faruk ARPA and POEFixer contributors, GPL-3.0).
 #pragma once
+#include "Input.h"
 #include "Reader.h"
 #include "Settings.h"
 
 namespace stashie {
 // What happens around the game, read once per frame.
 struct Around {
-    bool inGame = true, foreground = true, menuOpen = false, hostAutomation = false, stopPressed = false;
+    Front front = Front::Game;
+    bool inGame = true, menuOpen = false, hostAutomation = false, stopPressed = false;
     uint64_t area = 0;
 };
 struct Event { uint64_t ms; std::string text; };
@@ -24,7 +26,7 @@ struct Result {
 
 template <class In> class Runner {
 public:
-    static constexpr int kModifierSettle = 50, kSwitchTimeout = 1500, kPasses = 5, kSwitchTries = 4;
+    static constexpr int kModifierSettle = 50, kSwitchTimeout = 1500, kPasses = 5, kSwitchTries = 4, kFrontWait = 1500, kOtherWait = 500;
     ~Runner() { release(); }
     bool running() const { return m_phase != Phase::Idle; }
     int done() const { return m_result.moved; }
@@ -64,6 +66,8 @@ public:
         m_modAt = m_lastClick = 0;
         m_keyDown = 0;
         m_cursorSeen = 0;
+        m_front = Front::Game;
+        m_awaySince = m_otherSince = m_activatedAt = 0;
         event("start: " + std::to_string(m_result.planned) + " items, " + std::to_string(m_batches.size()) + " targets, open tab " + std::to_string(m_origin));
         nextBatch(s);
         return {};
@@ -77,12 +81,13 @@ public:
         if (!running()) return;
         const auto now = In::now();
         if (a.hostAutomation) return stop("POEFixer's own automation started", false);
-        if (!a.foreground) return stop("the game is no longer in front", false);
+
         if (a.menuOpen) return stop("the POEFixer menu was opened");
         if (!a.inGame || a.area != m_area) return stop("you left the area");
         if (a.stopPressed) return stop("stopped by you");
         if (m_opt.rightClickStops && In::down(VK_RBUTTON)) return stop("stopped by right-click");
         if (now - m_started > 20000 + 1500ull * m_result.planned) return stop("it took too long");
+        if (!gameInFront(a.front, now)) return;
         if (!s || now - s->at > 1500) return stop("the bag could not be read");
         if (s->active && !s->bagOpen) return stop("the inventory was closed");
         if (s->active && !s->stashOpen()) return stop("the stash was closed");
@@ -138,6 +143,27 @@ private:
     long long m_before = 0;
     uint64_t m_area = 0, m_started = 0, m_since = 0, m_modAt = 0, m_lastClick = 0, m_checkSeq = 0, m_cursorSeq = 0;
 
+    Front m_front = Front::Game;
+    uint64_t m_awaySince = 0, m_otherSince = 0, m_activatedAt = 0;
+
+    // Input goes to the window in front, so nothing is pressed or clicked unless that is the game. Coming from
+    // POEFixer's own overlay the game is brought to the front. Another program is never pushed aside.
+    bool gameInFront(Front front, uint64_t now) {
+        if (front != m_front) {
+            constexpr const char* names[] = {"the game", "POEFixer", "no window", "another program"};
+            event(std::string("in front: ") + names[static_cast<int>(front)]);
+            m_front = front;
+        }
+        if (front == Front::Game) { m_awaySince = m_otherSince = 0; return true; }
+        release();
+        if (!m_awaySince) m_awaySince = now;
+        if (front != Front::Other) m_otherSince = 0;
+        else if (!m_otherSince) m_otherSince = now;
+        if (m_otherSince && now - m_otherSince >= kOtherWait) { stop("another program is in front", false); return false; }
+        if (now - m_awaySince >= kFrontWait) { stop("the game did not come to the front, click into it and try again", false); return false; }
+        if (front == Front::Poefixer && (!m_activatedAt || now - m_activatedAt >= 200)) { In::activate(m_window); m_activatedAt = now; }
+        return false;
+    }
     void event(std::string text) { if (m_result.events.size() < 2000) m_result.events.push_back({In::now() - m_started, std::move(text)}); }
     Batch& batch() { return m_batches.front(); }
     static const Item* find(const Reading& s, const Item& i) {

@@ -1,4 +1,4 @@
-# Stashie 0.2.3
+# Stashie 0.2.4
 
 A POEFixer plugin for Path of Exile 2 that sorts your bag into stash tabs by your own rules. For example, all jewels go to the tab "S3" and all essences to "Essence", with one click on **Transfer**.
 
@@ -41,7 +41,7 @@ A specific rule belongs above a general one: put "unique jewels" above "Jewels".
 
 ## Stopping a run
 
-Right-click, press the stop key (End) or the Transfer key. A run also stops when the game loses focus, the inventory or stash closes, you change area, the POEFixer menu opens, an item is on the cursor, or POEFixer itself uses the mouse. If POEFixer cannot tell which tab is open, nothing is clicked.
+Right-click, press the stop key (End) or the Transfer key. Input is only sent while the game is the window in front. After a click on Transfer the plugin brings the game back to the front first. A run also stops when another program stays in front, the inventory or stash closes, you change area, the POEFixer menu opens, an item is on the cursor, or POEFixer itself uses the mouse. If POEFixer cannot tell which tab is open, nothing is clicked.
 
 **Preview only** under **Running** shows the targets and sends no input.
 

@@ -9,7 +9,21 @@
 #include <cstdint>
 
 namespace stashie {
+// Whose window is in front. POEFixer's own overlay takes the front when its button is clicked, and while
+// the front changes hands Windows reports no window at all for a moment.
+enum class Front { Game, Poefixer, Nobody, Other };
+inline Front frontWindow(HWND game) {
+    const HWND w = GetForegroundWindow();
+    if (!w) return Front::Nobody;
+    DWORD owner = 0, gameOwner = 0;
+    GetWindowThreadProcessId(w, &owner);
+    GetWindowThreadProcessId(game, &gameOwner);
+    if (w == game || (owner && owner == gameOwner)) return Front::Game;
+    return owner == GetCurrentProcessId() ? Front::Poefixer : Front::Other;
+}
+
 struct Win32Input {
+    static void activate(HWND w) { SetForegroundWindow(w); }
     static uint64_t now() { return GetTickCount64(); }
     static bool down(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
     static bool alive(HWND w) { return w && IsWindow(w); }
