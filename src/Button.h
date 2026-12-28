@@ -95,9 +95,11 @@ inline void drawPanel(ImVec2 pos, const Metrics& m, const std::string& line, con
     dl->AddRectFilled({x0, y}, {x1, y + bar}, IM_COL32(0, 0, 0, 160), bar * .5f);
     if (part > 0) dl->AddRectFilled({x0, y}, {x0 + (x1 - x0) * std::min(part, 1.f), y + bar}, kFrameHover, bar * .5f);
 }
-// The destination over every item that a run would move.
-inline void drawTargets(const Reading& s, const Plan& plan, const Options& o, const Metrics& m) {
-    auto* dl = ImGui::GetBackgroundDrawList();
+// The destination over every item that a run would move. In the front layer, where the price plugin draws too:
+// which plugin comes last there is up to POEFixer, so the label also keeps to the middle of the item, between
+// the stack size at the top and the price at the bottom. Behind the windows while the POEFixer menu is open.
+inline void drawTargets(const Reading& s, const Plan& plan, const Options& o, const Metrics& m, bool menuOpen) {
+    auto* dl = menuOpen ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
     const float px = std::max(10.f, std::round(m.text * .8f));
     for (auto& st : plan.steps) {
         const ImVec2 a(s.gridX + st.item.x * s.cell + 1, s.gridY + st.item.y * s.cell + 1);
@@ -106,8 +108,9 @@ inline void drawTargets(const Reading& s, const Plan& plan, const Options& o, co
         std::string label = st.tab < 0 ? "affinity" : o.rules[st.rule].tab.name;
         dl->PushClipRect(a, b, true);
         const auto size = textSize(px, label);
-        dl->AddRectFilled({a.x, b.y - size.y - 2}, {std::min(b.x, a.x + size.x + 6), b.y}, kPanel);
-        text(dl, px, {a.x + 3, b.y - size.y - 1}, kText, label);
+        const float y = std::floor((a.y + b.y - size.y) * .5f);
+        dl->AddRectFilled({a.x + 1, y - 1}, {std::min(b.x - 1, a.x + size.x + 6), y + size.y + 1}, kPanel);
+        text(dl, px, {a.x + 3, y}, kText, label);
         dl->PopClipRect();
     }
 }

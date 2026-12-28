@@ -413,11 +413,12 @@ static int pluginTests() {
         PluginSDK_AttachHost(&p, &h, reinterpret_cast<const char*>(dir.u8string().c_str()));
         p.OnEnable(true);
         CHECK(p.enabled && frame);
-        int shapes = 0;
+        int shapes = 0, front = 0;
         auto draw = [&](bool page) {
             ImGui::NewFrame();
             p.DrawUI();
-            shapes = ImGui::GetBackgroundDrawList()->VtxBuffer.Size;
+            front = ImGui::GetForegroundDrawList()->VtxBuffer.Size;
+            shapes = front + ImGui::GetBackgroundDrawList()->VtxBuffer.Size;
             if (page) { ImGui::SetNextWindowSize({900, 900}); ImGui::Begin("host"); p.DrawSettings(); ImGui::End(); }
             ImGui::Render();
             frame(frameData);
@@ -447,7 +448,8 @@ static int pluginTests() {
         auto j = json::parse(in, nullptr, false);
         CHECK(j.is_object() && j["reading"]["bag"].size() == 6 && j["reading"]["bag"][5]["price_chaos"] == 120 && j["reading"]["tabs"][1]["name"] == "S3" && j["reading"]["bag"][0]["rule"] == "Jewels");
         p.previewUntil = p.messageUntil = 0; draw(true); CHECK(shapes == 0);
-        p.settings.opt.showTargets = true; draw(false); CHECK(shapes > 0);
+        p.settings.opt.showTargets = true; draw(false); CHECK(front > 0);
+        menu = 1; draw(false); CHECK(shapes > 0 && front == 0); menu = 0;    // never over the menu
         foreground = 0; draw(false); CHECK(shapes == 0); foreground = 1;
         stash = 0; CHECK(until([&] { return !p.reader.latest()->stashOpen() && shapes == 0; })); stash = 1;
         crash = 1; CHECK(until([&] { return p.reader.faults() > 0; })); crash = 0;
@@ -467,7 +469,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.2.0");
+    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.2.1");
     auto made = reinterpret_cast<Plugin* (*)()>(GetProcAddress(dll, "CreatePlugin"))();
     CHECK(made && std::string(made->GetName()) == "poe_stashie");
     reinterpret_cast<void (*)(Plugin*)>(GetProcAddress(dll, "DestroyPlugin"))(made);

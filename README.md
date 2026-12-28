@@ -1,4 +1,4 @@
-# Stashie 0.2.0
+# Stashie 0.2.1
 
 A POEFixer plugin for Path of Exile 2 that sorts your bag into stash tabs by your own rules. For example, all jewels go to the tab "S3" and all essences to "Essence", with one click on **Transfer**.
 
@@ -53,10 +53,9 @@ After each run, and with **Write a dump file now**, the plugin writes a file to 
 
 ## Not verified in game yet
 
-The tests use a simulated stash. These points need the real game:
+Moving items by affinity and into a chosen tab, and going back to the first tab, work in the game. The tests use a simulated stash, and these points are still open:
 
-- whether all tabs are listed, also in folders and out of view, and whether the open tab is reported
-- switching by a click on the tab and by the arrow keys
+- tabs in folders and out of view, which are reached with the arrow keys
 - Ctrl+Shift+click to ignore affinities
 - the item rarity and monster effectiveness of waystones, whose places in the game's data can move with a patch
 - groups of items that are newer than the item table, and catalysts, which are found by their English name
