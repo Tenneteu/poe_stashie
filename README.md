@@ -2,6 +2,8 @@
 
 A POEFixer plugin for Path of Exile 2 that sorts your bag into stash tabs by your own rules. For example, all jewels go to the tab "S3" and all essences to "Essence", with one click on **Transfer**.
 
+![Simulated demo: choose a stash tab for each kind of item, mark bag cells that stay, then one click on Transfer sorts the bag](docs/stashie.gif)
+
 > **Account risk.** This plugin moves items with automated mouse and keyboard input. The game's [terms of use](https://www.pathofexile.com/legal/terms-of-use-and-privacy-policy) forbid automation, and accounts can be closed for it. Use it at your own risk.
 
 ## Install
