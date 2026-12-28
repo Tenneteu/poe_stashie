@@ -7,6 +7,9 @@
 #include <Windows.h>
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
 
 namespace stashie {
 // Whose window is in front. POEFixer's own overlay takes the front when its button is clicked, and while
@@ -42,6 +45,36 @@ struct Win32Input {
         in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
         in.ki.dwFlags = KEYEVENTF_SCANCODE | (press ? 0 : KEYEVENTF_KEYUP) | (vk == VK_LEFT || vk == VK_RIGHT ? KEYEVENTF_EXTENDEDKEY : 0);
         SendInput(1, &in, sizeof(in));
+    }
+    // Characters, not keys: the same on every keyboard layout.
+    static void type(const std::wstring& text) {
+        std::vector<INPUT> in;
+        for (wchar_t c : text) for (DWORD up : {0ul, static_cast<DWORD>(KEYEVENTF_KEYUP)}) {
+            INPUT i{};
+            i.type = INPUT_KEYBOARD;
+            i.ki.wScan = c;
+            i.ki.dwFlags = KEYEVENTF_UNICODE | up;
+            in.push_back(i);
+        }
+        if (!in.empty()) SendInput(static_cast<UINT>(in.size()), in.data(), sizeof(INPUT));
+    }
+    // Exchanges the clipboard's text with `text`. False, and nothing changed, when it holds something other than text.
+    static bool swapClipboard(std::wstring& text) {
+        if (!OpenClipboard(nullptr)) return false;
+        std::wstring old;
+        bool ok = CountClipboardFormats() == 0;
+        if (auto h = GetClipboardData(CF_UNICODETEXT)) if (auto p = static_cast<const wchar_t*>(GlobalLock(h))) { old = p; GlobalUnlock(h); ok = true; }
+        auto memory = ok ? GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t)) : nullptr;
+        if (memory) {
+            memcpy(GlobalLock(memory), text.c_str(), (text.size() + 1) * sizeof(wchar_t));
+            GlobalUnlock(memory);
+            EmptyClipboard();
+            if (!text.empty() && !SetClipboardData(CF_UNICODETEXT, memory)) { GlobalFree(memory); ok = false; }
+            if (text.empty()) GlobalFree(memory);
+        } else ok = false;
+        CloseClipboard();
+        if (ok) text = old;
+        return ok;
     }
 private:
     static INPUT mouse(POINT p, DWORD button) {

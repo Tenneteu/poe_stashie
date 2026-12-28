@@ -2,7 +2,7 @@
 //
 // Copyright (C) Tenneteu. Licensed under the GNU General Public License v3.0 (see LICENSE).
 #pragma once
-#include "Runner.h"
+#include "TakeRun.h"
 
 namespace stashie {
 inline json tabJson(const Tab& t) {
@@ -12,6 +12,7 @@ inline json buildDump(const Reading* s, const Options& o, const Result* run, con
     json j{{"plugin", "poe_stashie"}, {"version", version}, {"reason", reason}, {"read_failures", faults}};
     auto options = toJson(o);
     options.erase("known_tabs");
+    options.erase("known_folders");
     j["settings"] = options;
     if (s) {
         auto& r = j["reading"];
@@ -23,6 +24,18 @@ inline json buildDump(const Reading* s, const Options& o, const Result* run, con
         r["inventories"] = json::array();
         for (auto& i : s->inventories)
             r["inventories"].push_back({{"id", i.id}, {"name", i.name}, {"size", {i.w, i.h}}, {"items", i.items}, {"on_screen", i.open}});
+        const auto& v = s->stash;
+        const auto rect = [](const Box& b) { return json{b.x, b.y, b.w, b.h}; };
+        const auto take = takePlan(v, s->bag);
+        constexpr const char* highlights[] = {"no search", "unreadable", "pending", "ready"};
+        r["stash"] = {{"inventory", v.id}, {"size", {v.w, v.h}}, {"open_tab", v.path}, {"tabs_in_folder", v.inFolder}, {"items_off_screen", v.hidden},
+            {"map_tab", isMapTab(v)}, {"currency_tab", isCurrencyTab(v)}, {"take_allowed", takeAllowed(v, o.takeBlocked, o.skipCurrencyTab)},
+            {"search", v.text}, {"highlight", highlights[static_cast<int>(v.highlight)]}, {"why", v.why},
+            {"panel", rect(v.panel)}, {"label", rect(v.label)}, {"search_box", rect(v.search)}, {"field", rect(v.field)}, {"clear_button", rect(v.clear)},
+            {"would_take", take.items.size()}, {"wanted", take.wanted}};
+        r["stash"]["items"] = json::array();
+        for (auto& i : v.items) r["stash"]["items"].push_back({{"slot", {i.item.x, i.item.y}}, {"size", {i.item.w, i.item.h}}, {"stack", i.item.stack},
+            {"name", i.item.name}, {"path", i.item.path}, {"rect", rect(i.box)}, {"highlighted", i.matched}});
         r["bag"] = json::array();
         const auto verdicts = judge(s->bag, o.rules, s->tabs, [&](int x, int y) { return o.isProtected(x, y); });
         constexpr const char* fates[] = {"moves", "no rule", "kept", "best waystone", "protected cell", "tab not found"};

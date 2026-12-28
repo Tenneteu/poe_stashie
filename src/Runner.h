@@ -24,27 +24,146 @@ struct Result {
     std::vector<Event> events;
 };
 
-template <class In> class Runner {
+// What every run shares: the stop rules, the front window, the held keys and the report.
+template <class In> class Run {
 public:
-    static constexpr int kModifierSettle = 50, kSwitchTimeout = 1500, kPasses = 5, kSwitchTries = 4, kFrontWait = 1500, kOtherWait = 500;
-    ~Runner() { release(); }
-    bool running() const { return m_phase != Phase::Idle; }
+    static constexpr int kModifierSettle = 50, kFrontWait = 1500, kOtherWait = 500;
+    virtual ~Run() { release(); }
+    bool running() const { return m_running; }
     int done() const { return m_result.moved; }
     int total() const { return m_result.planned; }
     const Result& result() const { return m_result; }
+    void stop(const std::string& why, bool restoreCursor = true) {
+        if (!running()) return;
+        m_result.stopped = why;
+        finish(restoreCursor);
+    }
 
-    // Returns an empty string when the run started, else why not.
-    std::string start(const Reading& s, const Options& o, HWND window) {
+protected:
+    Options m_opt;
+    Result m_result;
+    HWND m_window = nullptr;
+    POINT m_point{}, m_cursor{};
+    bool m_running = false, m_haveCursor = false, m_ctrlHeld = false, m_shiftHeld = false;
+    int m_presses = 0, m_cursorSeen = 0;
+    uint64_t m_area = 0, m_started = 0, m_modAt = 0, m_cursorSeq = 0;
+    Front m_front = Front::Game;
+    uint64_t m_awaySince = 0, m_otherSince = 0, m_activatedAt = 0;
+
+    virtual void ended() {}          // the run is over: forget its work
+    // Why no run can start now, "" when one can.
+    std::string refused(const Reading& s, HWND window) const {
         if (running()) return "Already running";
-        m_result = {};
         if (!s.active || !s.bagOpen) return "Open your inventory first";
         if (!s.stashOpen()) return s.stashStatus == -2 ? "This POEFixer version cannot list stash tabs" : "Open your stash first";
         if (s.cursorItems) return "Put down the item on your cursor first";
         if (!In::alive(window)) return "The game window was not found";
-        auto plan = makePlan(s.bag, o.rules, s.tabs, [&](int x, int y) { return o.isProtected(x, y); });
-        if (plan.steps.empty()) return plan.missingTab ? "No item can be moved: a rule's tab was not found" : "No item matches a rule";
+        return {};
+    }
+    void begin(const Reading& s, const Options& o, HWND window) {
+        m_result = {};
         m_opt = o;
         m_window = window;
+        m_area = s.area;
+        m_started = In::now();
+        m_haveCursor = In::cursor(m_cursor);
+        m_shiftHeld = m_ctrlHeld = false;
+        m_modAt = m_cursorSeq = 0;
+        m_cursorSeen = m_presses = 0;
+        m_front = Front::Game;
+        m_awaySince = m_otherSince = m_activatedAt = 0;
+        m_running = true;
+    }
+    // Checked before anything else in every frame. False: do nothing in this frame.
+    bool mayGoOn(const ReadingPtr& s, const Around& a, uint64_t now, uint64_t limit) {
+        const auto no = [&](const char* why, bool restoreCursor = true) { stop(why, restoreCursor); return false; };
+        if (a.hostAutomation) return no("POEFixer's own automation started", false);
+        if (a.menuOpen) return no("the POEFixer menu was opened");
+        if (!a.inGame || a.area != m_area) return no("you left the area");
+        if (a.stopPressed) return no("stopped by you");
+        if (m_opt.rightClickStops && In::down(VK_RBUTTON)) return no("stopped by right-click");
+        if (now - m_started > limit) return no("it took too long");
+        if (!gameInFront(a.front, now)) return false;
+        if (!s || now - s->at > 1500) return no("the bag could not be read");
+        if (s->active && !s->bagOpen) return no("the inventory was closed");
+        if (s->active && !s->stashOpen()) return no("the stash was closed");
+        if (!s->active) return false;
+        // Two readings in a row, so one taken in the middle of a move does not count.
+        if (s->seq != m_cursorSeq) { m_cursorSeq = s->seq; m_cursorSeen = s->cursorItems ? m_cursorSeen + 1 : 0; }
+        if (m_cursorSeen >= 4) return no("an item is on the cursor");
+        return true;
+    }
+    // Input goes to the window in front, so nothing is pressed or clicked unless that is the game. Coming from
+    // POEFixer's own overlay the game is brought to the front. Another program is never pushed aside.
+    bool gameInFront(Front front, uint64_t now) {
+        if (front != m_front) {
+            constexpr const char* names[] = {"the game", "POEFixer", "no window", "another program"};
+            event(std::string("in front: ") + names[static_cast<int>(front)]);
+            m_front = front;
+        }
+        if (front == Front::Game) { m_awaySince = m_otherSince = 0; return true; }
+        release();
+        if (!m_awaySince) m_awaySince = now;
+        if (front != Front::Other) m_otherSince = 0;
+        else if (!m_otherSince) m_otherSince = now;
+        if (m_otherSince && now - m_otherSince >= kOtherWait) { stop("another program is in front", false); return false; }
+        if (now - m_awaySince >= kFrontWait) { stop("the game did not come to the front, click into it and try again", false); return false; }
+        if (front == Front::Poefixer && (!m_activatedAt || now - m_activatedAt >= 200)) { In::activate(m_window); m_activatedAt = now; }
+        return false;
+    }
+    void event(std::string text) { if (m_result.events.size() < 2000) m_result.events.push_back({In::now() - m_started, std::move(text)}); }
+    void release() {
+        if (m_shiftHeld) In::key(VK_SHIFT, false);
+        if (m_ctrlHeld) In::key(VK_CONTROL, false);
+        if (m_shiftHeld || m_ctrlHeld) m_modAt = In::now();
+        m_shiftHeld = m_ctrlHeld = false;
+    }
+    // Ctrl, and Shift for "ignore affinity", are down and have been for a moment. A plain click would
+    // pick the item up, so a key the player let go of is pressed again and waited for.
+    bool holdModifiers(uint64_t now, bool shift) {
+        bool changed = false;
+        if (!In::down(VK_CONTROL)) { In::key(VK_CONTROL, true); m_ctrlHeld = changed = true; }
+        if (shift && !In::down(VK_SHIFT)) { In::key(VK_SHIFT, true); m_shiftHeld = changed = true; }
+        if (!shift && In::down(VK_SHIFT)) { In::key(VK_SHIFT, false); m_shiftHeld = false; changed = true; }
+        if (changed) {
+            m_modAt = now;
+            if (++m_presses > 5) stop("something keeps changing the Ctrl or Shift key");
+            return false;
+        }
+        return now - m_modAt >= kModifierSettle;
+    }
+    // Moves the mouse to a place in the game window. False: the window is gone and the run has stopped.
+    bool pointAt(float x, float y) {
+        m_point = {static_cast<LONG>(x), static_cast<LONG>(y)};
+        if (!In::toScreen(m_window, m_point)) { stop("the game window was lost", false); return false; }
+        In::move(m_point);
+        return true;
+    }
+    void finish(bool restoreCursor) {
+        release();
+        if (restoreCursor && m_haveCursor) In::move(m_cursor);
+        event("end: " + std::to_string(m_result.moved) + " moved" + (m_result.stopped.empty() ? "" : ", " + m_result.stopped));
+        m_running = false;
+        ended();
+    }
+};
+
+// Bag to stash.
+template <class In> class Runner : public Run<In> {
+    using Base = Run<In>;
+    using Base::m_opt; using Base::m_result; using Base::m_window; using Base::m_point; using Base::m_started; using Base::m_modAt;
+    using Base::m_presses; using Base::event; using Base::finish; using Base::holdModifiers; using Base::pointAt; using Base::kModifierSettle;
+public:
+    using Base::running; using Base::stop;
+    static constexpr int kSwitchTimeout = 1500, kPasses = 5, kSwitchTries = 4;
+    ~Runner() override { release(); }
+
+    // Returns an empty string when the run started, else why not.
+    std::string start(const Reading& s, const Options& o, HWND window) {
+        if (auto why = this->refused(s, window); !why.empty()) return why;
+        auto plan = makePlan(s.bag, o.rules, s.tabs, [&](int x, int y) { return o.isProtected(x, y); });
+        if (plan.steps.empty()) return plan.missingTab ? "No item can be moved: a rule's tab was not found" : "No item matches a rule";
+        this->begin(s, o, window);
         m_batches.clear();
         std::map<int, Batch> byTab;
         for (auto& step : plan.steps) { auto& b = byTab[step.tab]; b.tab = step.tab; b.steps.push_back(step); }
@@ -57,44 +176,19 @@ public:
         if (plan.missingTab) m_result.notes.push_back(std::to_string(plan.missingTab) + " items stay: their tab was not found");
         if (!s.pricesLoaded && std::any_of(o.rules.begin(), o.rules.end(), [](const Rule& r) { return r.enabled && r.byPrice && r.action != Action::NotSet; }))
             m_result.notes.push_back("no prices yet, rules with a price fitted nothing");
-        m_area = s.area;
         m_origin = s.activeTab;
         m_returning = false;
-        m_started = In::now();
-        m_haveCursor = In::cursor(m_cursor);
-        m_shiftHeld = m_ctrlHeld = false;
-        m_modAt = m_lastClick = 0;
+        m_lastClick = 0;
         m_keyDown = 0;
-        m_cursorSeen = 0;
-        m_front = Front::Game;
-        m_awaySince = m_otherSince = m_activatedAt = 0;
         event("start: " + std::to_string(m_result.planned) + " items, " + std::to_string(m_batches.size()) + " targets, open tab " + std::to_string(m_origin));
         nextBatch(s);
         return {};
     }
-    void stop(const std::string& why, bool restoreCursor = true) {
-        if (!running()) return;
-        m_result.stopped = why;
-        finish(restoreCursor);
-    }
     void tick(const ReadingPtr& s, const Around& a) {
         if (!running()) return;
         const auto now = In::now();
-        if (a.hostAutomation) return stop("POEFixer's own automation started", false);
-
-        if (a.menuOpen) return stop("the POEFixer menu was opened");
-        if (!a.inGame || a.area != m_area) return stop("you left the area");
-        if (a.stopPressed) return stop("stopped by you");
-        if (m_opt.rightClickStops && In::down(VK_RBUTTON)) return stop("stopped by right-click");
-        if (now - m_started > 20000 + 1500ull * m_result.planned) return stop("it took too long");
-        if (!gameInFront(a.front, now)) return;
-        if (!s || now - s->at > 1500) return stop("the bag could not be read");
-        if (s->active && !s->bagOpen) return stop("the inventory was closed");
-        if (s->active && !s->stashOpen()) return stop("the stash was closed");
-        if (!s->active) return;
-        // Two readings in a row, so one taken in the middle of a move does not count.
-        if (s->seq != m_cursorSeq) { m_cursorSeq = s->seq; m_cursorSeen = s->cursorItems ? m_cursorSeen + 1 : 0; }
-        if (m_cursorSeen >= 4) return stop("an item is on the cursor");
+        if (a.front != Front::Game) releaseKey();
+        if (!this->mayGoOn(s, a, now, 20000 + 1500ull * m_result.planned)) return;
         switch (m_phase) {
             case Phase::Switch: return beginSwitch(*s, now);
             case Phase::TabMove:
@@ -109,7 +203,7 @@ public:
                 return beginPass(*s);
             case Phase::Space: return space(*s, now);
             case Phase::Settle:
-                if (now - m_since < static_cast<uint64_t>(m_opt.cursorSettle) || !holdModifiers(now)) return;
+                if (now - m_since < static_cast<uint64_t>(m_opt.cursorSettle) || !holdModifiers(now, batch().tab >= 0 && m_opt.ignoreAffinity)) return;
                 In::click(m_point);
                 m_lastClick = m_since = now;
                 m_phase = Phase::After;
@@ -131,40 +225,14 @@ private:
     enum class Phase { Idle, Switch, TabMove, TabKeys, TabWait, TabSettle, Space, Settle, After, Verify };
     struct Batch { int tab = -1; std::vector<Step> steps; int switches = 0, passes = 0, stuck = 0; };
     Phase m_phase = Phase::Idle;
-    Options m_opt;
-    Result m_result;
     std::vector<Batch> m_batches;       // the first one is worked on
     std::vector<Step> m_queue;          // clicks of the current pass
     size_t m_index = 0;
-    HWND m_window = nullptr;
-    POINT m_point{}, m_cursor{};
-    bool m_haveCursor = false, m_ctrlHeld = false, m_shiftHeld = false, m_returning = false;
-    int m_origin = -1, m_keysLeft = 0, m_key = 0, m_keyDown = 0, m_presses = 0, m_checks = 0, m_cursorSeen = 0;
+    bool m_returning = false;
+    int m_origin = -1, m_keysLeft = 0, m_key = 0, m_keyDown = 0, m_checks = 0;
     long long m_before = 0;
-    uint64_t m_area = 0, m_started = 0, m_since = 0, m_modAt = 0, m_lastClick = 0, m_checkSeq = 0, m_cursorSeq = 0;
+    uint64_t m_since = 0, m_lastClick = 0, m_checkSeq = 0;
 
-    Front m_front = Front::Game;
-    uint64_t m_awaySince = 0, m_otherSince = 0, m_activatedAt = 0;
-
-    // Input goes to the window in front, so nothing is pressed or clicked unless that is the game. Coming from
-    // POEFixer's own overlay the game is brought to the front. Another program is never pushed aside.
-    bool gameInFront(Front front, uint64_t now) {
-        if (front != m_front) {
-            constexpr const char* names[] = {"the game", "POEFixer", "no window", "another program"};
-            event(std::string("in front: ") + names[static_cast<int>(front)]);
-            m_front = front;
-        }
-        if (front == Front::Game) { m_awaySince = m_otherSince = 0; return true; }
-        release();
-        if (!m_awaySince) m_awaySince = now;
-        if (front != Front::Other) m_otherSince = 0;
-        else if (!m_otherSince) m_otherSince = now;
-        if (m_otherSince && now - m_otherSince >= kOtherWait) { stop("another program is in front", false); return false; }
-        if (now - m_awaySince >= kFrontWait) { stop("the game did not come to the front, click into it and try again", false); return false; }
-        if (front == Front::Poefixer && (!m_activatedAt || now - m_activatedAt >= 200)) { In::activate(m_window); m_activatedAt = now; }
-        return false;
-    }
-    void event(std::string text) { if (m_result.events.size() < 2000) m_result.events.push_back({In::now() - m_started, std::move(text)}); }
     Batch& batch() { return m_batches.front(); }
     static const Item* find(const Reading& s, const Item& i) {
         for (auto& b : s.bag) if (b.x == i.x && b.y == i.y && b.path == i.path) return &b;
@@ -180,28 +248,8 @@ private:
         return n;
     }
     void releaseKey() { if (m_keyDown) { In::key(m_keyDown, false); m_keyDown = 0; } }
-    void release() {
-        releaseKey();
-        if (m_shiftHeld) In::key(VK_SHIFT, false);
-        if (m_ctrlHeld) In::key(VK_CONTROL, false);
-        if (m_shiftHeld || m_ctrlHeld) m_modAt = In::now();
-        m_shiftHeld = m_ctrlHeld = false;
-    }
-    // Ctrl, and Shift for "ignore affinity", are down and have been for a moment. A plain click would
-    // pick the item up, so a key the player let go of is pressed again and waited for.
-    bool holdModifiers(uint64_t now) {
-        const bool shift = batch().tab >= 0 && m_opt.ignoreAffinity;
-        bool changed = false;
-        if (!In::down(VK_CONTROL)) { In::key(VK_CONTROL, true); m_ctrlHeld = changed = true; }
-        if (shift && !In::down(VK_SHIFT)) { In::key(VK_SHIFT, true); m_shiftHeld = changed = true; }
-        if (!shift && In::down(VK_SHIFT)) { In::key(VK_SHIFT, false); m_shiftHeld = false; changed = true; }
-        if (changed) {
-            m_modAt = now;
-            if (++m_presses > 5) stop("something keeps changing the Ctrl or Shift key");
-            return false;
-        }
-        return now - m_modAt >= kModifierSettle;
-    }
+    void release() { releaseKey(); Base::release(); }
+    void ended() override { releaseKey(); m_batches.clear(); m_queue.clear(); m_phase = Phase::Idle; }
     void nextBatch(const Reading&) {
         if (!m_batches.empty()) { m_phase = Phase::Switch; return; }
         if (m_opt.returnToTab && !m_returning && m_origin >= 0) {
@@ -239,9 +287,7 @@ private:
         ++b.switches;
         event("open " + tabName(s, b.tab) + " (" + std::to_string(b.tab) + ") from " + std::to_string(s.activeTab) + (click ? " by click" : " by arrow keys"));
         if (click) {
-            m_point = {static_cast<LONG>(t->x + t->w * .5f), static_cast<LONG>(t->y + t->h * .5f)};
-            if (!In::toScreen(m_window, m_point)) return stop("the game window was lost", false);
-            In::move(m_point);
+            if (!pointAt(t->x + t->w * .5f, t->y + t->h * .5f)) return;
             m_since = now;
             m_phase = Phase::TabMove;
             return;
@@ -290,9 +336,7 @@ private:
         if (b.tab >= 0 && s.activeTab != b.tab) { event("the open tab changed"); --b.passes; m_phase = Phase::Switch; return; }
         const auto& i = m_queue[m_index].item;
         // The middle of the item's first cell, from the latest grid: the panel may have moved.
-        m_point = {static_cast<LONG>(s.gridX + (i.x + .5f) * s.cell), static_cast<LONG>(s.gridY + (i.y + .5f) * s.cell)};
-        if (!In::toScreen(m_window, m_point)) return stop("the game window was lost", false);
-        In::move(m_point);
+        if (!pointAt(s.gridX + (i.x + .5f) * s.cell, s.gridY + (i.y + .5f) * s.cell)) return;
         m_presses = 0;
         m_since = now;
         m_phase = Phase::Settle;
@@ -326,14 +370,6 @@ private:
         }
         if (stay) m_result.notes.push_back(std::to_string(stay) + " items stay: " + (tab < 0 ? "the game did not take them" : tabName(s, tab) + " is full or does not take them"));
         nextBatch(s);
-    }
-    void finish(bool restoreCursor) {
-        release();
-        if (restoreCursor && m_haveCursor) In::move(m_cursor);
-        event("end: " + std::to_string(m_result.moved) + " moved" + (m_result.stopped.empty() ? "" : ", " + m_result.stopped));
-        m_batches.clear();
-        m_queue.clear();
-        m_phase = Phase::Idle;
     }
 };
 }

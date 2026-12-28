@@ -38,8 +38,9 @@ struct KeyCapture {
         return false;
     }
 };
+inline size_t wideLength(const std::string& s) { return static_cast<size_t>(MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0)); }
 inline bool input(const char* label, std::string& s, const char* hint = "") {
-    char buf[256];
+    char buf[1024];
     snprintf(buf, sizeof(buf), "%s", s.c_str());
     if (!ImGui::InputTextWithHint(label, hint, buf, sizeof(buf))) return false;
     s = buf;
@@ -58,6 +59,7 @@ public:
         if (!ImGui::BeginTabBar("##poe_stashieTabs")) return;
         if (ImGui::BeginTabItem("Rules")) { rules(o, s); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Bag")) { bag(o, s); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Stash")) { stash(o, s); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Running")) { running(o); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }
@@ -235,6 +237,96 @@ private:
                 : v.fate == Fate::BestWaystone ? "stays, best waystone" : v.fate != Fate::Moves ? "stays" : v.tab < 0 ? "game affinity" : o.rules[n].tab.name.c_str());
         }
         ImGui::EndTable();
+    }
+    std::vector<std::string> inside(const Options& o, const std::string& folder) const {
+        auto it = o.knownFolders.find(folder);
+        return it == o.knownFolders.end() ? std::vector<std::string>{} : it->second;
+    }
+    // Every known tab and folder once, folders with their tabs below them. `each(path, depth)`.
+    template <class F> void tree(const Options& o, F each) const {
+        std::vector<std::string> done;
+        for (auto& t : m_tabs) {
+            if (std::find(done.begin(), done.end(), t.name) != done.end()) continue;
+            done.push_back(t.name);
+            each(TabPath{t.name}, 0);
+            for (auto& n : inside(o, t.name)) each(TabPath{t.name, n}, 1);
+        }
+    }
+    void stash(Options& o, const Reading* s) {
+        ImGui::SeparatorText("Take items from the stash");
+        ImGui::Checkbox("Show a Transfer button above the search box of the stash", &o.showTake);
+        ImGui::TextWrapped("It takes what the open tab shows into your bag, as far as it fits. With a search it takes only the items the game highlights.");
+        ImGui::TextUnformatted("Leave these tabs alone (no button, nothing is taken):");
+        ImGui::Checkbox("The game's currency tab, whatever its name is", &o.skipCurrencyTab);
+        if (ImGui::BeginChild("##blocked", {0, ImGui::GetFrameHeightWithSpacing() * 8}, ImGuiChildFlags_Borders)) {
+            if (m_tabs.empty()) ImGui::TextDisabled("Open your stash once to list its tabs");
+            int id = 0;
+            tree(o, [&](const TabPath& p, int depth) {
+                ImGui::PushID(id++);
+                if (depth) ImGui::Indent();
+                auto it = std::find(o.takeBlocked.begin(), o.takeBlocked.end(), p);
+                const bool whole = depth && std::find(o.takeBlocked.begin(), o.takeBlocked.end(), TabPath{p.front()}) != o.takeBlocked.end();
+                bool on = whole || it != o.takeBlocked.end();
+                ImGui::BeginDisabled(whole);
+                if (ImGui::Checkbox((p.back().empty() ? "(no name)" : p.back() + (!depth && !inside(o, p.front()).empty() ? "  (whole folder)" : "")).c_str(), &on)) {
+                    if (on) o.takeBlocked.push_back(p); else o.takeBlocked.erase(it);
+                }
+                ImGui::EndDisabled();
+                if (depth) ImGui::Unindent();
+                ImGui::PopID();
+            });
+            // A renamed or deleted tab must stay visible, or its entry could never be removed.
+            for (size_t n = 0; n < o.takeBlocked.size(); ++n) {
+                bool known = false, on = true;
+                tree(o, [&](const TabPath& p, int) { known = known || p == o.takeBlocked[n]; });
+                ImGui::PushID(1000 + static_cast<int>(n));
+                if (!known && !m_tabs.empty() && ImGui::Checkbox((pathText(o.takeBlocked[n]) + "  (not found)").c_str(), &on)) o.takeBlocked.erase(o.takeBlocked.begin() + n--);
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndChild();
+        ImGui::TextDisabled("Tabs inside a folder appear here after you have opened the folder once.");
+        if (s && s->stashOpen() && !s->stash.path.empty()) ImGui::Text("Open now: %s", pathText(s->stash.path).c_str());
+        ImGui::SliderInt("Move left or right##take", &o.takeX, -600, 600, "%d px", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderInt("Move up or down##take", &o.takeY, -400, 400, "%d px", ImGuiSliderFlags_AlwaysClamp);
+
+        ImGui::SeparatorText("Search buttons");
+        ImGui::Checkbox("Show search buttons below \"Highlight Items\"", &o.showSearches);
+        ImGui::TextWrapped("A click types the text into the search box, a second click empties the box. The text can use everything the game's search knows, regular expressions included, up to 250 characters.");
+        int remove = -1, up = -1;
+        if (ImGui::BeginTable("##searches", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Button", ImGuiTableColumnFlags_WidthStretch, .7f);
+            ImGui::TableSetupColumn("Search text", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+            ImGui::TableSetupColumn("Shows in", ImGuiTableColumnFlags_WidthStretch, .9f);
+            ImGui::TableSetupColumn("##tools", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableHeadersRow();
+            for (int n = 0; n < static_cast<int>(o.searches.size()); ++n) {
+                auto& b = o.searches[n];
+                ImGui::PushID(n);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-FLT_MIN); input("##label", b.label, "Name");
+                ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-FLT_MIN); input("##text", b.text, "Search text");
+                if (wideLength(b.text) > kSearchMax) ImGui::TextWrapped("Too long, the game takes 250 characters.");
+                ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::BeginCombo("##tab", b.tab.empty() ? "Maps tab" : pathText(b.tab).c_str(), ImGuiComboFlags_HeightLarge)) {
+                    if (ImGui::Selectable("Maps tab", b.tab.empty())) b.tab.clear();
+                    int id = 0;
+                    tree(o, [&](const TabPath& p, int) { ImGui::PushID(id++); if (ImGui::Selectable(pathText(p).c_str(), b.tab == p)) b.tab = p; ImGui::PopID(); });
+                    ImGui::EndCombo();
+                }
+                ImGui::TableNextColumn();
+                if (ImGui::SmallButton("Up")) up = n;
+                ImGui::SameLine(); if (ImGui::SmallButton("Down")) up = n + 1;
+                ImGui::SameLine(); if (ImGui::SmallButton("Delete")) remove = n;
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        if (up > 0 && up < static_cast<int>(o.searches.size())) std::swap(o.searches[up], o.searches[up - 1]);
+        if (remove >= 0) o.searches.erase(o.searches.begin() + remove);
+        if (ImGui::Button("Add a button")) o.searches.push_back({"New", "", {}});
+        ImGui::SameLine(); if (ImGui::Button("Add \"6 Mods\"")) o.searches.push_back(sixMods());
+        ImGui::TextWrapped("\"Maps tab\" is a tab with \"map\" or \"waystone\" in its name, or one that mostly holds waystones. \"6 Mods\" finds waystones without revives, which are those with six or more modifiers. It needs the game in English.");
     }
     void key(const char* name, int& value) {
         ImGui::PushID(name);

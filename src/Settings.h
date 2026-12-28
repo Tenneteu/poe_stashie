@@ -2,7 +2,7 @@
 //
 // Copyright (C) Tenneteu. Licensed under the GNU General Public License v3.0 (see LICENSE).
 #pragma once
-#include "Rules.h"
+#include "Take.h"
 #include "../third_party/nlohmann/json.hpp"
 #include <Windows.h>
 #include <filesystem>
@@ -11,7 +11,16 @@
 
 namespace stashie {
 using json = nlohmann::json;
-inline constexpr int kCols = 12, kRows = 5;
+inline constexpr size_t kSearchMax = 250;      // the game's own limit for the search box
+
+// A button that types a search. Without a tab it shows in the tab for maps.
+struct SearchButton {
+    std::string label, text;
+    TabPath tab;
+    bool operator==(const SearchButton&) const = default;
+};
+// Six modifiers leave no revives. The search text is the one players use for it.
+inline SearchButton sixMods() { return {"6 Mods", "\"Revives Available: 0\"", {}}; }
 
 struct Options {
     std::vector<Rule> rules = starterRules();
@@ -22,6 +31,11 @@ struct Options {
     int runKey = 0, stopKey = VK_END;
     int clickDelay = 75, afterClick = 50, cursorSettle = 20, tabSettle = 150;   // milliseconds
     int offsetX = 0, offsetY = 0, scalePct = 100;      // left edge of the bag, where Quick Stash has its button
+    bool showTake = true, skipCurrencyTab = true, showSearches = true;
+    int takeX = 0, takeY = 0;                          // offset of the button over the search box
+    std::vector<TabPath> takeBlocked;                  // no items are taken from these tabs and folders
+    std::vector<SearchButton> searches = {sixMods()};
+    std::map<std::string, std::vector<std::string>> knownFolders;   // last seen tabs inside each folder
     Options() { for (auto& row : keepCells) row[0] = true; }
     bool operator==(const Options&) const = default;
     bool isProtected(int x, int y) const { return x < 0 || y < 0 || x >= kCols || y >= kRows || keepCells[y][x]; }
@@ -29,6 +43,7 @@ struct Options {
         clickDelay = std::clamp(clickDelay, 10, 500); afterClick = std::clamp(afterClick, 0, 500);
         cursorSettle = std::clamp(cursorSettle, 0, 200); tabSettle = std::clamp(tabSettle, 50, 1000);
         offsetX = std::clamp(offsetX, -600, 600); offsetY = std::clamp(offsetY, -400, 400); scalePct = std::clamp(scalePct, 70, 160);
+        takeX = std::clamp(takeX, -600, 600); takeY = std::clamp(takeY, -400, 400);
         runKey = std::clamp(runKey, 0, 254); stopKey = std::clamp(stopKey, 0, 254);
         for (auto& r : rules) {
             r.rarities &= 15;
@@ -93,9 +108,10 @@ struct IntField { const char* key; int Options::* field; };
 struct BoolField { const char* key; bool Options::* field; };
 inline constexpr IntField kInts[] = {{"run_key", &Options::runKey}, {"stop_key", &Options::stopKey}, {"click_delay_ms", &Options::clickDelay},
     {"after_click_ms", &Options::afterClick}, {"cursor_settle_ms", &Options::cursorSettle}, {"tab_settle_ms", &Options::tabSettle},
-    {"button_offset_x", &Options::offsetX}, {"button_offset_y", &Options::offsetY}, {"button_scale_pct", &Options::scalePct}};
+    {"take_offset_x", &Options::takeX}, {"take_offset_y", &Options::takeY}, {"button_offset_x", &Options::offsetX}, {"button_offset_y", &Options::offsetY}, {"button_scale_pct", &Options::scalePct}};
 inline constexpr BoolField kBools[] = {{"preview_only", &Options::previewOnly}, {"show_targets", &Options::showTargets},
     {"show_button", &Options::showButton}, {"ignore_affinity", &Options::ignoreAffinity}, {"return_to_tab", &Options::returnToTab},
+    {"show_take_button", &Options::showTake}, {"skip_currency_tab", &Options::skipCurrencyTab}, {"show_search_buttons", &Options::showSearches},
     {"right_click_stops", &Options::rightClickStops}, {"dump_runs", &Options::dumpRuns}};
 
 inline constexpr int kSettingsVersion = 2;   // files of 0.1.0 have no version
@@ -105,9 +121,18 @@ inline json toJson(const Options& o) {
     for (auto& f : kBools) j[f.key] = o.*f.field;
     j["keep_cells"] = o.keepCells;
     j["known_tabs"] = o.knownTabs;
+    j["known_folders"] = o.knownFolders;
+    j["never_take_from"] = o.takeBlocked;
+    j["search_buttons"] = json::array();
+    for (auto& b : o.searches) j["search_buttons"].push_back({{"label", b.label}, {"search", b.text}, {"tab", b.tab}});
     j["rules"] = json::array();
     for (auto& r : o.rules) j["rules"].push_back(ruleJson(r));
     return j;
+}
+inline std::vector<std::string> strings(const json& j) {
+    std::vector<std::string> out;
+    if (j.is_array()) for (auto& s : j) out.push_back(s.is_string() ? s.get<std::string>() : "");
+    return out;
 }
 inline bool fromJson(const std::string& text, Options& o) {
     auto j = json::parse(text, nullptr, false);
@@ -119,8 +144,25 @@ inline bool fromJson(const std::string& text, Options& o) {
             for (size_t x = 0; (*it)[y].is_array() && x < kCols && x < (*it)[y].size(); ++x)
                 if ((*it)[y][x].is_boolean()) o.keepCells[y][x] = (*it)[y][x].get<bool>();
     if (auto it = j.find("known_tabs"); it != j.end() && it->is_array()) {
-        o.knownTabs.clear();
-        for (auto& t : *it) o.knownTabs.push_back(t.is_string() ? t.get<std::string>() : "");
+        o.knownTabs = strings(*it);
+    }
+    if (auto it = j.find("known_folders"); it != j.end() && it->is_object()) {
+        o.knownFolders.clear();
+        for (auto& [name, tabs] : it->items()) o.knownFolders[name] = strings(tabs);
+    }
+    if (auto it = j.find("never_take_from"); it != j.end() && it->is_array()) {
+        o.takeBlocked.clear();
+        for (auto& p : *it) if (auto path = strings(p); !path.empty()) o.takeBlocked.push_back(path);
+    }
+    // Files of older versions have no such list and get the built-in button.
+    if (auto it = j.find("search_buttons"); it != j.end() && it->is_array()) {
+        o.searches.clear();
+        for (auto& b : *it) if (b.is_object()) {
+            SearchButton s;
+            get(b, "label", s.label); get(b, "search", s.text);
+            if (auto t = b.find("tab"); t != b.end()) s.tab = strings(*t);
+            o.searches.push_back(s);
+        }
     }
     if (auto it = j.find("rules"); it != j.end() && it->is_array()) {
         o.rules.clear();

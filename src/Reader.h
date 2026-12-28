@@ -5,7 +5,7 @@
 // (Copyright (C) Omer Faruk ARPA and POEFixer contributors, GPL-3.0).
 #pragma once
 #include "Rules.h"
-#include "plugin_sdk/PluginSDK.h"
+#include "StashUi.h"
 #include <atomic>
 #include <condition_variable>
 #include <map>
@@ -30,6 +30,7 @@ struct Reading {
     int cursorItems = 0;       // items held on the cursor
     std::vector<InventoryInfo> inventories;
     bool pricesLoaded = false;
+    StashView stash;           // the open tab
     bool stashOpen() const { return stashStatus >= 0; }
 };
 using ReadingPtr = std::shared_ptr<const Reading>;
@@ -38,7 +39,7 @@ inline Tab toTab(const StashTab& t) { return {t.Index, t.IsActive, t.OnScreen, t
 
 class Reader {
 public:
-    explicit Reader(const Context* ctx) : m_ctx(ctx) {}
+    explicit Reader(const Context* ctx) : m_ctx(ctx), m_ui(ctx) {}
     ~Reader() { stop(); }
     Reader(const Reader&) = delete;
     Reader& operator=(const Reader&) = delete;
@@ -59,6 +60,7 @@ public:
     }
     bool running() const { return m_thread.joinable(); }
     void setFast(bool on) { m_fast = on; if (on) m_wake.notify_all(); }
+    void setJudging(bool on) { m_judging = on; }     // whether the game's highlighting is read
     ReadingPtr latest() const { std::lock_guard lock(m_mutex); return m_latest; }
     int faults() const { return m_faults; }
 
@@ -77,13 +79,14 @@ private:
     mutable std::mutex m_mutex;     // never held during a host call
     std::condition_variable m_wake;
     bool m_stop = false;
-    std::atomic<bool> m_fast{false};
+    std::atomic<bool> m_fast{false}, m_judging{true};
     std::atomic<int> m_faults{0};
     ReadingPtr m_latest;
     // Reader thread only.
     uint64_t m_seq = 0, m_asked = 0, m_area = 0;
     bool m_ready = false, m_openPanel = false;
     std::map<std::string, Details> m_details;
+    StashUi m_ui;
 
     bool wait(int ms, bool wakeForRun) {
         std::unique_lock lock(m_mutex);
@@ -99,7 +102,7 @@ private:
                 if (!wait(40, false)) return;       // the host answers a scan request within about this time
                 ok = guarded(this, &Reader::take);
             }
-            if (!ok) { ++m_faults; m_details.clear(); }
+            if (!ok) { ++m_faults; m_details.clear(); m_ui.reset(); }
             if (!ok || !m_ready) publish(std::make_shared<Reading>());
             if (!wait(!ok ? 2000 : m_fast ? 20 : m_openPanel ? 110 : 250, true)) return;
         }
@@ -149,6 +152,11 @@ private:
             s->tabs.push_back(toTab(t));
             if (t.IsActive == 1) s->activeTab = t.Index;
         }
+        if (s->bagOpen && s->stashOpen()) {
+            const Tab* open = nullptr;
+            for (auto& t : s->tabs) if (t.index == s->activeTab) open = &t;
+            s->stash = m_ui.read(all, open ? open->name : "", open != nullptr, s->gridX, m_judging);
+        } else m_ui.reset();
         m_openPanel = s->bagOpen;
         if (!s->bagOpen) m_details.clear();
         publish(std::move(s));

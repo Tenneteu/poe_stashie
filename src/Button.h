@@ -48,12 +48,26 @@ inline std::string unpricedHint(const Plan& p) {
     if (!p.unpriced) return {};
     return std::to_string(p.unpriced) + (p.unpriced == 1 ? " item has" : " items have") + " no known price";
 }
+inline std::string takeLabel(const StashView& v) { return v.text.empty() ? "Transfer" : "Transfer Filtered"; }
+inline std::string takeCount(const TakePlan& p, const StashView& v) {
+    return p.ready ? std::to_string(p.items.size()) : v.highlight == Highlight::Unreadable ? "?" : "...";
+}
+inline std::string takeHint(const TakePlan& p, const StashView& v) {
+    if (v.highlight == Highlight::Unreadable) return "POEFixer cannot read which items the game highlights";
+    const int rest = p.wanted - static_cast<int>(p.items.size());
+    return p.ready && rest > 0 ? "No room in the bag for " + std::to_string(rest) + " more" : "";
+}
 struct ButtonState { bool clicked = false, hovered = false, windowHovered = false; ImVec2 a, b; };
-inline ButtonState drawButton(ImVec2 pos, const Metrics& m, const std::string& label, const std::string& count, bool enabled) {
+inline float buttonWidth(const Metrics& m, const std::string& label, const std::string& count) {
+    const float inner = textSize(m.text, label).x + (count.empty() ? 0 : m.padX * .8f) + textSize(m.text, count).x;
+    return std::round(std::max(inner + m.padX * 2, 64 * m.scale));
+}
+// `id`: one window per button. `lit`: its search is the one in the box.
+inline ButtonState drawButton(const char* id, ImVec2 pos, const Metrics& m, const std::string& label, const std::string& count, bool enabled, bool lit = false) {
     ButtonState r;
     const auto ls = textSize(m.text, label), cs = textSize(m.text, count);
     const float gap = count.empty() ? 0 : m.padX * .8f, inner = ls.x + gap + cs.x;
-    const ImVec2 size(std::round(std::max(inner + m.padX * 2, 64 * m.scale)), m.height);
+    const ImVec2 size(buttonWidth(m, label, count), m.height);
     r.a = {std::floor(pos.x), std::floor(pos.y)};
     r.b = {r.a.x + size.x, r.a.y + size.y};
     ImGui::SetNextWindowPos(r.a, ImGuiCond_Always);
@@ -61,7 +75,7 @@ inline ButtonState drawButton(ImVec2 pos, const Metrics& m, const std::string& l
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
-    if (ImGui::Begin("##poe_stashieButton", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
+    if (ImGui::Begin(id, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollWithMouse)) {
         r.windowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         ImGui::BeginDisabled(!enabled);
@@ -72,7 +86,7 @@ inline ButtonState drawButton(ImVec2 pos, const Metrics& m, const std::string& l
         auto* dl = ImGui::GetWindowDrawList();
         const float alpha = enabled ? 1.f : .5f;
         dl->AddRectFilled(r.a, r.b, fade(held ? kPanelActive : hot ? kPanelHover : kPanel, alpha), m.rounding);
-        dl->AddRect(r.a, r.b, fade(hot ? kFrameHover : kFrame, alpha), m.rounding, std::max(1.f, std::round(m.scale)));
+        dl->AddRect(r.a, r.b, fade(lit ? kCount : hot ? kFrameHover : kFrame, alpha), m.rounding, std::max(1.f, std::round(m.scale)));
         const ImVec2 at(r.a.x + (size.x - inner) * .5f, r.a.y + (size.y - ls.y) * .5f);
         text(dl, m.text, at, fade(enabled ? kText : kDim, alpha), label);
         if (!count.empty()) text(dl, m.text, {at.x + ls.x + gap, at.y}, fade(kCount, alpha), count);
@@ -109,6 +123,11 @@ inline void drawPanel(ImVec2 pos, const Metrics& m, const std::string& line, con
     const float y = pos.y + m.padY * 2 + ls.y, x0 = pos.x + m.padX, x1 = b.x - m.padX;
     dl->AddRectFilled({x0, y}, {x1, y + bar}, IM_COL32(0, 0, 0, 160), bar * .5f);
     if (part > 0) dl->AddRectFilled({x0, y}, {x0 + (x1 - x0) * std::min(part, 1.f), y + bar}, kFrameHover, bar * .5f);
+}
+// A frame around every item in the stash that would be taken.
+inline void drawTaken(const TakePlan& plan, const Metrics& m, bool menuOpen) {
+    auto* dl = menuOpen ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
+    for (auto& i : plan.items) dl->AddRect({i.box.x + 1, i.box.y + 1}, {i.box.x + i.box.w - 1, i.box.y + i.box.h - 1}, kCount, m.rounding, std::max(1.f, std::round(1.5f * m.scale)));
 }
 // The destination over every item that a run would move. In the front layer, where the price plugin draws too:
 // which plugin comes last there is up to POEFixer, so the label also keeps to the middle of the item, between

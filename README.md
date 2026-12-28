@@ -1,6 +1,6 @@
-# Stashie 0.2.4
+# Stashie 0.3.0
 
-A POEFixer plugin for Path of Exile 2 that sorts your bag into stash tabs by your own rules. For example, all jewels go to the tab "S3" and all essences to "Essence", with one click on **Transfer**.
+A POEFixer plugin for Path of Exile 2 that sorts your bag into stash tabs by your own rules. For example, all jewels go to the tab "S3" and all essences to "Essence", with one click on **Transfer**. A second button takes items from the stash into the bag, and your own search buttons fill the stash's search box.
 
 ![Simulated demo: choose a stash tab for each kind of item, mark bag cells that stay, then one click on Transfer sorts the bag](docs/stashie.gif)
 
@@ -41,23 +41,40 @@ Tabs are remembered by name. If a tab is renamed or missing, its items stay in t
 
 A specific rule belongs above a general one: put "unique jewels" above "Jewels". **Add rule at the top** does that.
 
+## Taking items from the stash
+
+A second **Transfer** button sits above the stash's "Highlight Items" search box. It takes what the open tab shows into your bag, column by column, as far as it fits. Items on another page of the tab stay. The number is how many items it will take.
+
+With a search in the box it reads **Transfer Filtered** and takes only the items the game itself highlights. If POEFixer cannot read the highlighting, it shows "?" and takes nothing.
+
+Under **Stash** you choose the tabs and folders that are left alone. There the button does not appear and nothing is taken. The game's special currency tab is left alone from the start. Tabs inside a folder can be chosen after you have opened the folder once.
+
+## Search buttons
+
+Below "Highlight Items" the plugin shows your own search buttons. A click types the text into the search box, a second click empties it. Under **Stash** you set the name, the search text and the tab of each button. The text can use everything the game's search knows, regular expressions included, up to 250 characters.
+
+**6 Mods** is there from the start and shows in the Maps tab. It searches for `"Revives Available: 0"`, which waystones with six or more modifiers have. It needs the game in English.
+
 ## Stopping a run
 
-Right-click, press the stop key (End) or the Transfer key. Input is only sent while the game is the window in front. After a click on Transfer the plugin brings the game back to the front first. A run also stops when another program stays in front, the inventory or stash closes, you change area, the POEFixer menu opens, an item is on the cursor, or POEFixer itself uses the mouse. If POEFixer cannot tell which tab is open, nothing is clicked.
+Right-click, press the stop key (End) or the Transfer key. Input is only sent while the game is the window in front. After a click on Transfer the plugin brings the game back to the front first. A run also stops when another program stays in front, the inventory or stash closes, you change area, the POEFixer menu opens, an item is on the cursor, or POEFixer itself uses the mouse. If POEFixer cannot tell which tab is open, nothing is clicked. Taking items also stops when you open another tab or page, or change the search.
 
-**Preview only** under **Running** shows the targets and sends no input.
+**Preview only** under **Running** shows the targets and sends no input, also for the buttons at the stash.
 
 Do not use it together with POEFixer's own auto-stash. Close the chat before a run. The guild stash is not supported.
 
 ## Dump files
 
-After each run, and with **Write a dump file now**, the plugin writes a file to `dumps` in its own folder: bag items, tab names, your rules and the steps of the run. The newest 40 are kept. Nothing is sent anywhere, the plugin has no network code; it asks POEFixer for prices.
+After each run, and with **Write a dump file now**, the plugin writes a file to `dumps` in its own folder: the items in your bag and in the open stash tab, tab names, the search text, your rules and the steps of the run. The newest 40 are kept. Nothing is sent anywhere, the plugin has no network code; it asks POEFixer for prices.
 
 ## Not verified in game yet
 
 Moving items by affinity and into a chosen tab, and going back to the first tab, work in the game. The tests use a simulated stash, and these points are still open:
 
-- tabs in folders and out of view, which are reached with the arrow keys
+- taking items from the stash, above all from the Maps tab and other special tabs
+- typing into the search box, and that "6 Mods" finds what it should
+- telling apart the tabs inside a folder
+- for sorting: tabs in folders and out of view, which are reached with the arrow keys
 - Ctrl+Shift+click to ignore affinities
 - the item rarity and monster effectiveness of waystones, whose places in the game's data can move with a patch
 - groups of items that are newer than the item table, and catalysts, which are found by their English name
@@ -68,4 +85,4 @@ Run `build.ps1` on Windows with MSVC x64 and the Windows SDK. It downloads the p
 
 ## Credits and licence
 
-GPL-3.0, see [LICENSE](LICENSE). The button, the paced clicks, the input code and the item class table come from or follow [Quick Stash](https://github.com/POEFixer/QuickStash) by Omer Faruk ARPA and POEFixer contributors (GPL-3.0). JSON for Modern C++ by Niels Lohmann (MIT). The idea of sorting by rules comes from the Stashie plugin for ExileCore; none of its code is used.
+GPL-3.0, see [LICENSE](LICENSE). The button, the paced clicks, the input code, the reading of the game's highlighting, the choice of the open stash tab and the item class table come from or follow [Quick Stash](https://github.com/POEFixer/QuickStash) by Omer Faruk ARPA and POEFixer contributors (GPL-3.0). JSON for Modern C++ by Niels Lohmann (MIT). The idea of sorting by rules comes from the Stashie plugin for ExileCore; none of its code is used.
