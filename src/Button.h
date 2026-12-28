@@ -33,6 +33,21 @@ inline void text(ImDrawList* dl, float px, ImVec2 p, ImU32 color, const std::str
 inline ImU32 fade(ImU32 c, float f) { return (c & ~IM_COL32_A_MASK) | static_cast<ImU32>((c >> IM_COL32_A_SHIFT) * f) << IM_COL32_A_SHIFT; }
 inline bool inside(ImVec2 p, ImVec2 a, ImVec2 b) { return p.x >= a.x && p.y >= a.y && p.x < b.x && p.y < b.y; }
 
+inline std::string chaosText(float v) {
+    char b[32];
+    snprintf(b, sizeof(b), v < 1 ? "%.2f" : v < 10 ? "%.1f" : "%.0f", v);
+    return b;
+}
+// "14   23c", with "+" when some items have no known price. Without any known price only the number of items.
+inline std::string buttonCount(const Plan& p) {
+    const auto n = p.steps.size();
+    if (n == static_cast<size_t>(p.unpriced)) return std::to_string(n);
+    return std::to_string(n) + "   " + chaosText(p.value) + (p.unpriced ? "c+" : "c");
+}
+inline std::string unpricedHint(const Plan& p) {
+    if (!p.unpriced) return {};
+    return std::to_string(p.unpriced) + (p.unpriced == 1 ? " item has" : " items have") + " no known price";
+}
 struct ButtonState { bool clicked = false, hovered = false, windowHovered = false; ImVec2 a, b; };
 inline ButtonState drawButton(ImVec2 pos, const Metrics& m, const std::string& label, const std::string& count, bool enabled) {
     ButtonState r;

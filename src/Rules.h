@@ -249,13 +249,18 @@ std::vector<Verdict> judge(const std::vector<Item>& bag, const std::vector<Rule>
 struct Plan {
     std::vector<Step> steps;
     int noRule = 0, kept = 0, protectedCells = 0, missingTab = 0;
+    float value = 0;        // Chaos, whole stacks of the items that move and have a known price
+    int unpriced = 0;       // items that move and have none
 };
 template <class Protected>
 Plan makePlan(const std::vector<Item>& bag, const std::vector<Rule>& rules, const std::vector<Tab>& tabs, Protected isProtected) {
     Plan p;
     const auto verdicts = judge(bag, rules, tabs, isProtected);
     for (size_t k = 0; k < bag.size(); ++k) switch (const auto& v = verdicts[k]; v.fate) {
-        case Fate::Moves: p.steps.push_back({bag[k], v.rule, v.tab, v.overflow}); break;
+        case Fate::Moves:
+            p.steps.push_back({bag[k], v.rule, v.tab, v.overflow});
+            if (bag[k].price < 0) ++p.unpriced; else p.value += bag[k].value(true);
+            break;
         case Fate::NoRule: ++p.noRule; break;
         case Fate::Kept: case Fate::BestWaystone: ++p.kept; break;
         case Fate::ProtectedCell: ++p.protectedCells; break;

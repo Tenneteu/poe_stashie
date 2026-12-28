@@ -157,9 +157,11 @@ struct Stashie final : Plugin {
         ButtonState b;
         if (o.showButton) {
             const bool can = !g.IsMenuVisible() && !g.IsHostAutomationActive() && !plan.steps.empty();
-            b = drawButton(pos, m, o.previewOnly ? "Preview" : "Transfer", std::to_string(plan.steps.size()), can);
+            b = drawButton(pos, m, o.previewOnly ? "Preview" : "Transfer", buttonCount(plan), can);
             overButton = inside(ImGui::GetIO().MousePos, b.a, b.b);
             const bool raw = hardware.update(g.IsOverlayMode() && can && (b.windowHovered || !ImGui::GetIO().WantCaptureMouse), b.a, b.b);
+            const auto hint = unpricedHint(plan);
+            if ((b.hovered || overButton) && now >= messageUntil && !hint.empty()) drawPanel({pos.x, pos.y - m.height - 4}, m, hint, "", -1);
             if (b.clicked || raw) trigger();
         }
         if (o.showTargets || b.hovered || overButton || now < previewUntil) drawTargets(*s, plan, o, m, g.IsMenuVisible());
@@ -187,4 +189,4 @@ struct Stashie final : Plugin {
 }
 extern "C" PLUGIN_API Plugin* CreatePlugin() { return new Stashie; }
 extern "C" PLUGIN_API void DestroyPlugin(Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_stashie","Stashie","0.2.1","Tenneteu","Sorts your bag into stash tabs by your own rules, for example all jewels into one tab, with one click on Transfer.")
+POEFIXER_PLUGIN_INFO("poe_stashie","Stashie","0.2.2","Tenneteu","Sorts your bag into stash tabs by your own rules, for example all jewels into one tab, with one click on Transfer.")

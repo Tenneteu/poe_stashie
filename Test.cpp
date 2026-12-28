@@ -169,6 +169,14 @@ static int specialRuleTests() {
     rules[0].wholeStack = false; CHECK(decide(rules, currency("Stack", 1, .5f, 6)) == 1);
     rules[0].priceMin = 0; CHECK(decide(rules, currency("Unknown", 1, -1)) == 1);
 
+    // The button's total: only what moves, whole stacks even when the rule looks at one piece, "+" for unknown prices.
+    rules[0].priceMin = 100;
+    auto sum = makePlan({currency("A", 1, .5f, 6), currency("B", 2, 20), currency("Kept", 3, 120)}, rules, tabs, none);
+    CHECK(sum.steps.size() == 2 && sum.value == 23 && buttonCount(sum) == "2   23c" && unpricedHint(sum).empty());
+    sum = makePlan({currency("A", 1, .5f, 6), currency("?", 2, -1, 9)}, rules, tabs, none);
+    CHECK(buttonCount(sum) == "2   3.0c+" && unpricedHint(sum) == "1 item has no known price");
+    CHECK(buttonCount(makePlan({currency("?", 2, -1)}, rules, tabs, none)) == "1" && buttonCount(Plan{}) == "0");
+
     // Waystones: exactly the best one stays.
     auto stays = [&](const std::vector<Item>& bag, auto isProtected) {
         std::string out;
@@ -469,7 +477,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.2.1");
+    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.2.2");
     auto made = reinterpret_cast<Plugin* (*)()>(GetProcAddress(dll, "CreatePlugin"))();
     CHECK(made && std::string(made->GetName()) == "poe_stashie");
     reinterpret_cast<void (*)(Plugin*)>(GetProcAddress(dll, "DestroyPlugin"))(made);

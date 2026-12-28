@@ -5,11 +5,7 @@
 #include "Button.h"
 
 namespace stashie {
-inline std::string chaosText(float v) {
-    char b[32];
-    snprintf(b, sizeof(b), v < 10 ? "%.1f" : "%.0f", v);
-    return b;
-}
+
 inline void chaosInput(const char* label, float& v) {
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
     if (ImGui::InputFloat(label, &v, 1, 10, "%.1f")) v = v >= 0 ? std::min(v, 1e7f) : 0;
