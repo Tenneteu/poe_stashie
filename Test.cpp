@@ -301,6 +301,17 @@ static int runTests() {
         CHECK(r.start(Sim::state, o, nullptr).empty()); Sim::run(r);
         CHECK(Sim::moved.empty() && !r.result().stopped.empty() && Sim::keys.empty());
     }
+    {   // Cell by cell, whatever order the bag is listed in, and one tab after the other. A lost click comes last.
+        for (int lost = 0; lost < 2; ++lost) {
+            fill(); Sim::state.bag.clear(); Sim::dropClicks = lost;
+            const int cells[][2] = {{9, 4}, {1, 2}, {5, 0}, {1, 0}, {9, 1}, {5, 3}, {1, 4}};
+            for (auto& c : cells) Sim::state.bag.push_back(item(jewelPath.c_str(), (std::to_string(c[0]) + std::to_string(c[1]) + " ").c_str(), c[0], c[1]));
+            for (int y : {3, 1}) Sim::state.bag.push_back(item(currencyPath.c_str(), ("c" + std::to_string(y) + " ").c_str(), 3, y));
+            Runner<Sim> r; CHECK(r.start(Sim::state, o, nullptr).empty()); Sim::run(r);
+            std::string order; for (auto& m : Sim::moved) order += m.first;
+            CHECK(order == (lost ? "c3 c1 10 12 14 50 53 91 94 " : "c1 c3 10 12 14 50 53 91 94 "));
+        }
+    }
     {   // Affinity: plain Ctrl+click, no tab switch.
         fill(); auto p = o; for (auto& x : p.rules) x.action = Action::Affinity; Runner<Sim> r;
         CHECK(r.start(Sim::state, p, nullptr).empty()); Sim::run(r);
@@ -477,7 +488,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.2.2");
+    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.2.3");
     auto made = reinterpret_cast<Plugin* (*)()>(GetProcAddress(dll, "CreatePlugin"))();
     CHECK(made && std::string(made->GetName()) == "poe_stashie");
     reinterpret_cast<void (*)(Plugin*)>(GetProcAddress(dll, "DestroyPlugin"))(made);

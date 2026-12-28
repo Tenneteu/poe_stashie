@@ -248,6 +248,8 @@ private:
         auto& b = batch();
         m_queue.clear();
         for (auto& st : b.steps) if (find(s, st.item)) m_queue.push_back(st);
+        // Cell by cell: down each column, columns from the left. The host lists the bag in no such order.
+        std::sort(m_queue.begin(), m_queue.end(), [](const Step& a, const Step& c) { return std::tie(a.item.x, a.item.y) < std::tie(c.item.x, c.item.y); });
         m_before = amount(s, b.steps);
         m_index = 0;
         ++b.passes;

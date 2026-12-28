@@ -1,4 +1,4 @@
-# Stashie 0.2.2
+# Stashie 0.2.3
 
 A POEFixer plugin for Path of Exile 2 that sorts your bag into stash tabs by your own rules. For example, all jewels go to the tab "S3" and all essences to "Essence", with one click on **Transfer**.
 
@@ -13,7 +13,7 @@ In POEFixer choose **Add from GitHub** and enter `https://github.com/Tenneteu/po
 1. Open your stash once, so the plugin learns the names of your tabs.
 2. In the plugin's settings, open **Rules** and choose a tab under **Goes to** for each kind of item you want sorted. Rules that are "Not set" are skipped.
 3. Open your stash and inventory and point at the **Transfer** button above the bag. Each item that will move shows its target tab. The button shows the number of items and their total value in Chaos, whole stacks included. A "+" means that some of them have no known price; point at the button to see how many.
-4. Click **Transfer**.
+4. Click **Transfer**. It works through the bag cell by cell, down each column from the left: first the items for the game's affinities, then one stash tab after the other.
 
 At first only waystones move, by the game's affinities. Everything else waits until you choose a tab. Items without a rule stay in the bag, and so do items in the left column (see **Bag**).
 
