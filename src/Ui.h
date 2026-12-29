@@ -60,6 +60,7 @@ public:
         if (ImGui::BeginTabItem("Rules")) { rules(o, s); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Bag")) { bag(o, s); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Stash")) { stash(o, s); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Maps")) { maps(o); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Running")) { running(o); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }
@@ -327,6 +328,17 @@ private:
         if (ImGui::Button("Add a button")) o.searches.push_back({"New", "", {}});
         ImGui::SameLine(); if (ImGui::Button("Add \"6 Mods\"")) o.searches.push_back(sixMods());
         ImGui::TextWrapped("\"Maps tab\" is a tab with \"map\" or \"waystone\" in its name, or one that mostly holds waystones. \"6 Mods\" finds waystones without revives, which are those with six or more modifiers. It needs the game in English.");
+    }
+    void maps(Options& o) {
+        ImGui::Checkbox("Show the \"Juice Map\" button under the bag", &o.showJuice);
+        ImGui::TextWrapped("It shows while the game's currency tab is open and a waystone in your bag has fewer than six modifiers. A click uses orbs from that tab until the waystone has six. One click finishes one waystone. Move the mouse or click to stop it.");
+        ImGui::BulletText("Normal: Orb of Transmutation");
+        ImGui::BulletText("Magic with one modifier: Orb of Augmentation");
+        ImGui::BulletText("Magic with two modifiers: Regal Orb");
+        ImGui::BulletText("Rare: Exalted Orb, until it has six");
+        ImGui::TextWrapped("Greater and Perfect orbs are never used. Unique, corrupted, mirrored and unidentified waystones are left alone. With several waystones the one with the most modifiers comes first, point at the button to see which.");
+        ImGui::SliderInt("Move left or right##juice", &o.juiceX, -600, 600, "%d px", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderInt("Move up or down##juice", &o.juiceY, -400, 400, "%d px", ImGuiSliderFlags_AlwaysClamp);
     }
     void key(const char* name, int& value) {
         ImGui::PushID(name);

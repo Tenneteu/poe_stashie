@@ -46,7 +46,7 @@ protected:
     POINT m_point{}, m_cursor{};
     bool m_running = false, m_haveCursor = false, m_ctrlHeld = false, m_shiftHeld = false;
     int m_presses = 0, m_cursorSeen = 0;
-    uint64_t m_area = 0, m_started = 0, m_modAt = 0, m_cursorSeq = 0;
+    uint64_t m_area = 0, m_started = 0, m_modAt = 0, m_cursorSeq = 0, m_ownRight = 0;
     Front m_front = Front::Game;
     uint64_t m_awaySince = 0, m_otherSince = 0, m_activatedAt = 0;
 
@@ -68,7 +68,7 @@ protected:
         m_started = In::now();
         m_haveCursor = In::cursor(m_cursor);
         m_shiftHeld = m_ctrlHeld = false;
-        m_modAt = m_cursorSeq = 0;
+        m_modAt = m_cursorSeq = m_ownRight = 0;
         m_cursorSeen = m_presses = 0;
         m_front = Front::Game;
         m_awaySince = m_otherSince = m_activatedAt = 0;
@@ -81,7 +81,8 @@ protected:
         if (a.menuOpen) return no("the POEFixer menu was opened");
         if (!a.inGame || a.area != m_area) return no("you left the area");
         if (a.stopPressed) return no("stopped by you");
-        if (m_opt.rightClickStops && In::down(VK_RBUTTON)) return no("stopped by right-click");
+        // A right-click of the run itself does not count.
+        if (m_opt.rightClickStops && In::down(VK_RBUTTON) && (!m_ownRight || now - m_ownRight > 60)) return no("stopped by right-click");
         if (now - m_started > limit) return no("it took too long");
         if (!gameInFront(a.front, now)) return false;
         if (!s || now - s->at > 1500) return no("the bag could not be read");
@@ -130,6 +131,11 @@ protected:
             if (++m_presses > 5) stop("something keeps changing the Ctrl or Shift key");
             return false;
         }
+        return now - m_modAt >= kModifierSettle;
+    }
+    // Ctrl, Shift or Alt held by the player would turn a click or a text into something else.
+    bool plainKeys(uint64_t now) {
+        if (In::down(VK_CONTROL) || In::down(VK_SHIFT) || In::down(VK_MENU)) { m_modAt = now; return false; }
         return now - m_modAt >= kModifierSettle;
     }
     // Moves the mouse to a place in the game window. False: the window is gone and the run has stopped.

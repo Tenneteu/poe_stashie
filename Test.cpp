@@ -2,7 +2,9 @@
 #include "poe_stashie.cpp"
 #include "imgui/imgui_internal.h"
 #include <iostream>
+#include <optional>
 #include <set>
+#define CHECK_VOID(x) if (!(x)) { std::cerr << "FAILED line " << __LINE__ << ": " << #x << std::endl; exit(1); }
 #define CHECK(x) if (!(x)) { std::cerr << "FAILED line " << __LINE__ << ": " << #x << std::endl; return 1; }
 
 static Item item(const char* path, const char* name, int x, int y = 0, int stack = 1, int rarity = -1) {
@@ -43,6 +45,31 @@ struct Sim {
     static void type(const std::wstring& t) {
         if (front != Front::Game) ++strayInput;
         if (boxFocused && typeWorks) for (wchar_t c : t) state.stash.text += static_cast<char>(c);
+    }
+    // Orbs: a right-click takes one in hand, a left-click on a waystone uses it.
+    static inline std::string inHand;
+    static inline int orbDelay = 0, rightClicks = 0;
+    static inline bool rightWorks = true, orbWorks = true;
+    static inline std::vector<std::string> usedOrbs;
+    static inline std::optional<Item> onCursor;
+    static inline std::vector<std::pair<uint64_t, Item>> later;      // the bag shows a change only after a moment
+    static void rightClick(POINT p) {
+        if (front != Front::Game) ++strayInput;
+        ++rightClicks;
+        if (rightWorks) for (auto& i : state.stash.items) if (i.box.has(static_cast<float>(p.x), static_cast<float>(p.y))) { inHand = i.item.path; state.cursorItems = 1; }
+    }
+    static void juice(Item& i) {
+        for (auto it = state.stash.items.begin(); it != state.stash.items.end(); ++it) if (it->item.path == inHand) { usedOrbs.push_back(it->item.name); if (--it->item.stack < 1) state.stash.items.erase(it); break; }
+        inHand.clear(); state.cursorItems = 0;
+        if (!orbWorks) return;
+        Item half = i, whole = i;
+        whole.rarity = usedOrbs.back() == "T" ? 1 : usedOrbs.back() == "R" ? 2 : i.rarity;
+        ++whole.affixes; whole.mods += "mod" + std::to_string(whole.affixes) + "\n";
+        half.rarity = whole.rarity;                                  // first the rarity, a little later the modifier
+        later.push_back({clock + orbDelay, half}); later.push_back({clock + orbDelay + 50, whole});
+    }
+    static void settleOrbs() {
+        while (!later.empty() && later.front().first <= clock) { for (auto& i : state.bag) if (i.x == later.front().second.x && i.y == later.front().second.y) i = later.front().second; later.erase(later.begin()); }
     }
     static bool swapClipboard(std::wstring& t) { ++swaps; std::string n; for (wchar_t c : t) n += static_cast<char>(c); t.assign(clip.begin(), clip.end()); clip = n; return true; }
     static void stashItem(const std::string& path, const char* name, int x, int y, int w = 1, int h = 1, int stack = 1, bool matched = false) {
@@ -87,7 +114,15 @@ struct Sim {
         boxFocused = v.search.has(px, py) && !v.clear.has(px, py);
         if (v.clear.has(px, py) && clearWorks) v.text.clear();
         if (v.search.has(px, py)) return;
-        if (!down(VK_CONTROL)) { ++plainClicks; return; }
+        if (!down(VK_CONTROL)) {
+            const int cx = static_cast<int>((px - state.gridX) / state.cell), cy = static_cast<int>((py - state.gridY) / state.cell);
+            if (onCursor) { onCursor->x = cx; onCursor->y = cy; state.bag.push_back(*onCursor); onCursor.reset(); state.cursorItems = 0; return; }
+            for (auto it = state.bag.begin(); it != state.bag.end(); ++it) if (it->x == cx && it->y == cy) {
+                if (!inHand.empty()) { juice(*it); return; }
+                onCursor = *it; state.bag.erase(it); state.cursorItems = 1; break;
+            }
+            ++plainClicks; return;
+        }
         for (auto it = v.items.begin(); it != v.items.end(); ++it) if (it->box.has(px, py)) {
             if (dropClicks > 0) { --dropClicks; return; }
             BagGrid grid(state.bag);
@@ -113,6 +148,7 @@ struct Sim {
     static void reset() {
         clock = 5000; keys.clear(); mouse = {7, 9}; state = {}; room.clear(); moved.clear();
         plainClicks = tabClicks = arrows = dropClicks = 0; tabsFrozen = shiftSeen = false;
+        inHand.clear(); orbDelay = 120; rightClicks = 0; rightWorks = orbWorks = true; usedOrbs.clear(); onCursor.reset(); later.clear();
         perClick = swaps = 0; boxFocused = allSelected = false; clearWorks = typeWorks = true; clip = "mine";
         front = Front::Game; gameAt = 0; activations = strayInput = 0; activateWorks = true;
         state.active = state.bagKnown = state.bagOpen = state.pricesLoaded = true;
@@ -127,6 +163,7 @@ struct Sim {
         uint64_t seq = 0, next = 0;
         for (int i = 0; i < 60000 && r.running(); ++i) {
             clock += 8;
+            settleOrbs();
             if (clock >= next) {
                 // Like the real reader, which reads nothing while neither the game nor POEFixer is in front.
                 auto s = front == Front::Game || front == Front::Poefixer ? std::make_shared<Reading>(state) : std::make_shared<Reading>();
@@ -557,6 +594,101 @@ static int takeTests() {
     return 0;
 }
 
+static int juiceTests() {
+    const char* paths[] = {"Metadata/Items/Currency/CurrencyUpgradeToMagic", "Metadata/Items/Currency/CurrencyAddModToMagic", "Metadata/Items/Currency/CurrencyUpgradeMagicToRare", "Metadata/Items/Currency/CurrencyAddModToRare"};
+    const char* names[] = {"T", "A", "R", "E"};
+    auto way = [](int x, int rarity, int affixes, int tier = 15) {
+        auto i = item(pathOf(("mapkeytier" + std::to_string(tier)).c_str()).c_str(), "Waystone", x, 0, 1, rarity); i.affixes = affixes; i.mods = "m\n"; return i;
+    };
+    // What may be juiced, and with what.
+    CHECK(nextOrb(way(1, 0, 0)) == Orb::Transmutation && nextOrb(way(1, 1, 1)) == Orb::Augmentation && nextOrb(way(1, 1, 2)) == Orb::Regal);
+    for (int n = 1; n < 6; ++n) CHECK(nextOrb(way(1, 2, n)) == Orb::Exalted);
+    CHECK(nextOrb(way(1, 2, 6)) == Orb::None && nextOrb(way(1, 3, 2)) == Orb::None && nextOrb(way(1, -1, 0)) == Orb::None);
+    CHECK(nextOrb(way(1, 2, 0)) == Orb::None && nextOrb(way(1, 1, 0)) == Orb::None);        // half read
+    { auto i = way(1, 2, 4); i.corrupted = true; CHECK(nextOrb(i) == Orb::None); i.corrupted = false; i.identified = false; CHECK(nextOrb(i) == Orb::None);
+      i.identified = true; i.mirrored = true; CHECK(nextOrb(i) == Orb::None); i.mirrored = false; i.detailsRead = false; CHECK(nextOrb(i) == Orb::None); }
+    CHECK(nextOrb(item(pathOf("jeweldex").c_str(), "Emerald", 1, 0, 1, 0)) == Orb::None);
+    { std::vector<Item> bag{way(5, 0, 0), way(4, 2, 4, 14), way(3, 2, 4), way(2, 2, 6), way(6, 2, 4)}; CHECK(juiceTarget(bag)->x == 3); }
+    Options o;
+    auto fill = [&](int rarity, int affixes, std::array<int, 4> stacks = {5, 5, 5, 5}) {
+        Sim::reset(); Sim::openStash(); auto& v = Sim::state.stash; v.w = 53; v.h = 4; v.path = {"Currencies", "$"};
+        // The dearer orbs come first, so a loose match would take them.
+        for (int n = 0; n < 4; ++n) for (auto tail : {"3", "2", "Shard"}) Sim::stashItem(std::string(paths[n]) + tail, "dear", n * 3 + (*tail == '3' ? 0 : *tail == '2' ? 1 : 2), 1, 1, 1, 50);
+        for (int n = 0; n < 4; ++n) if (stacks[n]) Sim::stashItem(paths[n], names[n], n, 0, 1, 1, stacks[n]);
+        Sim::state.bag = {way(4, rarity, affixes), way(7, 2, 6)};
+    };
+    auto used = [] { std::string s; for (auto& n : Sim::usedOrbs) s += n; return s; };
+    struct { int rarity, affixes; const char* orbs; } ways[] = {{0, 0, "TAREEE"}, {1, 1, "AREEE"}, {1, 2, "REEE"}, {2, 3, "EEE"}, {2, 5, "E"}};
+    for (auto& w : ways) for (int delay : {0, 120, 900}) {
+        fill(w.rarity, w.affixes); Sim::orbDelay = delay; Sim::front = Front::Poefixer; Juicer<Sim> r;
+        CHECK(juicePlan(Sim::state).orbs == static_cast<int>(strlen(w.orbs)) && juicePlan(Sim::state).missing.empty());
+        CHECK(r.start(Sim::state, o, nullptr).empty()); Sim::run(r);
+        CHECK(!r.running() && r.result().stopped.empty() && used() == w.orbs && r.modifiers() == 6 && r.done() == r.total());
+        CHECK(Sim::plainClicks == 0 && Sim::strayInput == 0 && Sim::keys.empty() && Sim::mouse.x == 7 && Sim::state.bag[0].affixes == 6 && !juicePlan(Sim::state).map);
+    }
+    {   // No button: another tab, no candidate, closed stash. Missing orbs are named and nothing starts.
+        fill(0, 0); Sim::state.stash.w = 12; CHECK(!juicePlan(Sim::state).map);
+        fill(2, 6); CHECK(!juicePlan(Sim::state).map); fill(0, 0); Sim::state.stashStatus = -1; CHECK(!juicePlan(Sim::state).map);
+        fill(0, 0, {5, 5, 0, 2}); CHECK(juicePlan(Sim::state).missing == "Not enough in this tab: 1 Regal Orb, 1 Exalted Orb");
+        Juicer<Sim> r; CHECK(!r.start(Sim::state, o, nullptr).empty() && !r.running());
+    }
+    {   // An orb that changes nothing is not repeated.
+        fill(2, 3); Sim::orbWorks = false; Juicer<Sim> r; CHECK(r.start(Sim::state, o, nullptr).empty()); Sim::run(r);
+        CHECK(Sim::usedOrbs.size() == 1 && r.result().stopped == "Exalted Orb changed nothing" && r.done() == 0);
+    }
+    {   // The right-click got lost: the waystone lands on the cursor and goes back to its cell.
+        fill(2, 3); Sim::rightWorks = false; Juicer<Sim> r; CHECK(r.start(Sim::state, o, nullptr).empty()); Sim::run(r);
+        CHECK(!r.running() && !r.result().stopped.empty() && Sim::usedOrbs.empty() && !Sim::onCursor && Sim::state.bag.size() == 2 && Sim::state.bag[1].x == 4 && Sim::rightClicks == 1);
+    }
+    {   // Another waystone in the cell since the click on the button: it is judged anew. A finished one costs nothing.
+        fill(0, 0); const auto old = Sim::state; Sim::state.bag[0] = way(4, 2, 6); Juicer<Sim> r; CHECK(r.start(old, o, nullptr).empty()); Sim::run(r);
+        CHECK(Sim::usedOrbs.empty() && Sim::rightClicks == 0 && r.result().stopped.empty());
+    }
+    // Every stop at any moment: at most the orb in hand is still used.
+    for (int kind = 0; kind < 14; ++kind) for (int at = 2; at < 200; at += 3) {
+        fill(0, 0); Juicer<Sim> r; int n = 0; size_t before = 0; CHECK(r.start(Sim::state, o, nullptr).empty());
+        Sim::run(r, [&](Around& a) {
+            if (++n < at || !r.running()) return;
+            if (n == at) before = Sim::usedOrbs.size();
+            switch (kind) {
+                case 0: Sim::front = Front::Other; break;     case 1: a.menuOpen = true; break;
+                case 2: a.hostAutomation = true; break;  case 3: a.stopPressed = true; break;
+                case 4: a.area = 2; break;               case 5: Sim::keys.insert(VK_RBUTTON); break;
+                case 6: Sim::state.bagOpen = false; break; case 7: Sim::state.stashStatus = -1; break;
+                case 8: Sim::mouse = {5, 5}; break;      case 13: Sim::keys.insert(VK_LBUTTON); break;    case 9: Sim::state.activeTab = 1; break;
+                case 10: Sim::state.stash.path = {"Currencies", "Aug"}; break; case 11: Sim::state.stash.id = 172; break;
+                case 12: if (n == at) std::erase_if(Sim::state.bag, [](auto& i) { return i.x == 4; }); Sim::later.clear(); break;
+            }
+        });
+        Sim::keys.erase(VK_RBUTTON); Sim::keys.erase(VK_LBUTTON);
+        CHECK(!r.running() && !r.result().stopped.empty() && Sim::keys.empty() && Sim::usedOrbs.size() <= before + 1 && Sim::strayInput == 0);
+    }
+    {   // A slight touch of the mouse in every frame does not stop it, 16 pixels do. A click counts even
+        // when "right-click stops" is off, and the button may still be down from the click that started it.
+        for (int off : {3, -3, 15, 16}) {
+            fill(0, 0); Juicer<Sim> r; CHECK(r.start(Sim::state, o, nullptr).empty()); POINT last{-999, 0};
+            Sim::run(r, [&](Around&) { if (Sim::mouse.x != last.x || Sim::mouse.y != last.y) { Sim::mouse.x += off; last = Sim::mouse; } });
+            CHECK(off == 16 ? r.result().stopped == "you moved the mouse" : r.result().stopped.empty() && used() == "TAREEE");
+        }
+        auto p = o; p.rightClickStops = false; p.afterClick = 400;       // slow: the orb stays in hand for many readings
+        { fill(0, 0); Juicer<Sim> r; CHECK(r.start(Sim::state, p, nullptr).empty()); Sim::run(r); CHECK(r.result().stopped.empty() && used() == "TAREEE"); }
+        for (int key : {VK_LBUTTON, VK_RBUTTON}) {
+            fill(0, 0); Juicer<Sim> r; int n = 0; CHECK(r.start(Sim::state, p, nullptr).empty());
+            Sim::run(r, [&](Around&) { if (++n == 30) Sim::keys.insert(key); }); Sim::keys.erase(key);
+            CHECK(r.result().stopped == "you clicked");
+        }
+        fill(0, 0); Sim::keys.insert(VK_LBUTTON); Juicer<Sim> r; int n = 0; CHECK(r.start(Sim::state, o, nullptr).empty());
+        Sim::run(r, [&](Around&) { if (++n == 5) Sim::keys.erase(VK_LBUTTON); }); CHECK(r.result().stopped.empty() && used() == "TAREEE");
+    }
+    {   // Shift or Ctrl held by the player: it waits.
+        fill(2, 3); Juicer<Sim> r; int n = 0; CHECK(r.start(Sim::state, o, nullptr).empty());
+        Sim::run(r, [&](Around&) { ++n; if (n == 5) Sim::keys.insert(VK_SHIFT); if (n == 60) { CHECK_VOID(Sim::rightClicks == 0); Sim::keys.erase(VK_SHIFT); } });
+        CHECK(r.result().stopped.empty() && used() == "EEE");
+    }
+    std::cout << "PASS - Juice Map: orb order, missing orbs, lost clicks and every stop\n";
+    return 0;
+}
+
 // The game's stash window as the reader sees it. Addresses are real memory, so the highlight bytes can be read.
 namespace ui {
 struct Node { std::string name, text; Box box; bool shown = true; std::vector<Node*> kids; Node* parent = nullptr; alignas(8) unsigned char data[0x800]{}; };
@@ -768,7 +900,8 @@ static int pluginTests() {
         std::ifstream in(file, std::ios::binary);
         auto j = json::parse(in, nullptr, false);
         CHECK(j.is_object() && j["reading"]["bag"].size() == 6 && j["reading"]["bag"][5]["price_chaos"] == 120 && j["reading"]["tabs"][1]["name"] == "S3" && j["reading"]["stash"]["open_tab"][1] == "$" && j["reading"]["stash"]["items"].size() == 3 && j["reading"]["bag"][0]["rule"] == "Jewels");
-        p.take(); p.search("x"); CHECK(!p.busy() && p.messageAtStash);
+        p.take(); p.search("x"); CHECK(!p.busy() && p.messageAt == Stashie::Place::Stash);
+        p.juice(); CHECK(!p.busy() && p.messageAt == Stashie::Place::Juice);
         p.previewUntil = p.messageUntil = 0; draw(true); CHECK(shapes == 0);
         for (int page = 0; page < 4; ++page) draw(true);
         p.settings.opt.showTargets = true; draw(false); CHECK(front > 0);
@@ -792,7 +925,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.3.0");
+    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.4.0");
     auto made = reinterpret_cast<Plugin* (*)()>(GetProcAddress(dll, "CreatePlugin"))();
     CHECK(made && std::string(made->GetName()) == "poe_stashie");
     reinterpret_cast<void (*)(Plugin*)>(GetProcAddress(dll, "DestroyPlugin"))(made);
@@ -800,4 +933,4 @@ static int pluginTests() {
     std::cout << "PASS - reading, drawing, preview, dump file, disable, older host and DLL exports\n";
     return 0;
 }
-int main() { return ruleTests() || specialRuleTests() || updateTests() || settingsTests() || runTests() || takeTests() || pluginTests(); }
+int main() { return ruleTests() || specialRuleTests() || updateTests() || settingsTests() || runTests() || takeTests() || juiceTests() || pluginTests(); }

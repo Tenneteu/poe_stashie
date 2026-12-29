@@ -60,6 +60,7 @@ public:
     }
     bool running() const { return m_thread.joinable(); }
     void setFast(bool on) { m_fast = on; if (on) m_wake.notify_all(); }
+    void setCrafting(bool on) { m_crafting = on; }   // waystones change: read them anew every time
     void setJudging(bool on) { m_judging = on; }     // whether the game's highlighting is read
     ReadingPtr latest() const { std::lock_guard lock(m_mutex); return m_latest; }
     int faults() const { return m_faults; }
@@ -79,7 +80,7 @@ private:
     mutable std::mutex m_mutex;     // never held during a host call
     std::condition_variable m_wake;
     bool m_stop = false;
-    std::atomic<bool> m_fast{false}, m_judging{true};
+    std::atomic<bool> m_fast{false}, m_judging{true}, m_crafting{false};
     std::atomic<int> m_faults{0};
     ReadingPtr m_latest;
     // Reader thread only.
@@ -181,7 +182,7 @@ private:
         // Details are read again every second: crafting changes an item in place. Not during a run.
         auto& d = m_details[std::to_string(i.Address) + "/" + std::to_string(i.SlotX) + "/" + std::to_string(i.SlotY) + i.Path];
         const auto now = GetTickCount64();
-        if (i.Address && (!d.at || (now - d.at >= 1000 && !m_fast))) {
+        if (i.Address && (!d.at || (now - d.at >= 1000 && !m_fast) || (m_crafting && o.group == Group::Waystones))) {
             d.mods = m_ctx->Inventory.ReadItemMods(i.Address);
             d.at = now;
             d.itemRarity = d.effectiveness = 0;
@@ -204,7 +205,7 @@ private:
             o.identified = d.mods.IsIdentified || !groupHasRarity(o.group) || d.mods.Rarity < 1;
             o.affixes = static_cast<int>(d.mods.ExplicitMods.size());
             o.itemRarity = d.itemRarity; o.effectiveness = d.effectiveness;
-            o.corrupted = d.mods.IsCorrupted;
+            o.corrupted = d.mods.IsCorrupted; o.mirrored = d.mods.IsMirrored;
             if (groupHasRarity(o.group) && d.mods.Rarity >= 0 && d.mods.Rarity <= 3) o.rarity = d.mods.Rarity;
             for (auto* list : {&d.mods.ImplicitMods, &d.mods.ExplicitMods, &d.mods.EnchantMods})
                 for (auto& m : *list) o.mods += lower(m.AffixName + " " + m.Id + " " + m.StatKey) + "\n";

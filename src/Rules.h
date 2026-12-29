@@ -97,7 +97,7 @@ struct Item {
     Group group = Group::Unknown;
     int rarity = -1;       // 0 normal, 1 magic, 2 rare, 3 unique, -1 none or unknown
     int level = 0, tier = 0;
-    bool identified = true, corrupted = false, detailsRead = false;
+    bool identified = true, corrupted = false, mirrored = false, detailsRead = false;
     float price = -1;                                      // Chaos for one, -1 = no known price
     int affixes = 0, itemRarity = 0, effectiveness = 0;    // waystones: explicit modifiers and their totals in percent
     float value(bool wholeStack) const { return price < 0 ? -1.f : price * static_cast<float>(wholeStack ? std::max(1, stack) : 1); }

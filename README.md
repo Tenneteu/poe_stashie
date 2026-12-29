@@ -1,6 +1,6 @@
-# Stashie 0.3.0
+# Stashie 0.4.0
 
-A POEFixer plugin for Path of Exile 2 that sorts your bag into stash tabs by your own rules. For example, all jewels go to the tab "S3" and all essences to "Essence", with one click on **Transfer**. A second button takes items from the stash into the bag, and your own search buttons fill the stash's search box.
+A POEFixer plugin for Path of Exile 2 that sorts your bag into stash tabs by your own rules. For example, all jewels go to the tab "S3" and all essences to "Essence", with one click on **Transfer**. A second button takes items from the stash into the bag, your own search buttons fill the stash's search box, and **Juice Map** brings a waystone to six modifiers.
 
 ![Simulated demo: choose a stash tab for each kind of item, mark bag cells that stay, then one click on Transfer sorts the bag](docs/stashie.gif)
 
@@ -55,11 +55,26 @@ Below "Highlight Items" the plugin shows your own search buttons. A click types 
 
 **6 Mods** is there from the start and shows in the Maps tab. It searches for `"Revives Available: 0"`, which waystones with six or more modifiers have. It needs the game in English.
 
+## Juice Map
+
+While the game's currency tab is open and a waystone in your bag has fewer than six modifiers, a **Juice Map** button shows under the bag, right of your gold. Point at it to see which waystone is next. One click finishes one waystone with orbs from that tab:
+
+- normal: Orb of Transmutation
+- magic with one modifier: Orb of Augmentation
+- magic with two modifiers: Regal Orb
+- rare: Exalted Orb, until it has six
+
+The waystone is read again after every orb, and the next orb depends on what is really on it. With several waystones the one with the most modifiers comes first. Unique, corrupted, mirrored and unidentified waystones are left alone, and Greater and Perfect orbs are never used. If the tab does not hold enough orbs, the button is grey and says what is missing. Waystones in bag cells marked to stay count too.
+
+**Move the mouse or click to stop it.** A slight touch of up to 15 pixels does not count. It also stops when an orb changes nothing, and on everything listed below. If it stops with an orb in hand, that orb stays in hand.
+
+Under **Maps** you can hide the button or move it.
+
 ## Stopping a run
 
 Right-click, press the stop key (End) or the Transfer key. Input is only sent while the game is the window in front. After a click on Transfer the plugin brings the game back to the front first. A run also stops when another program stays in front, the inventory or stash closes, you change area, the POEFixer menu opens, an item is on the cursor, or POEFixer itself uses the mouse. If POEFixer cannot tell which tab is open, nothing is clicked. Taking items also stops when you open another tab or page, or change the search.
 
-**Preview only** under **Running** shows the targets and sends no input, also for the buttons at the stash.
+**Preview only** under **Running** shows the targets and sends no input, also for the buttons at the stash and for Juice Map.
 
 Do not use it together with POEFixer's own auto-stash. Close the chat before a run. The guild stash is not supported.
 
@@ -71,9 +86,8 @@ After each run, and with **Write a dump file now**, the plugin writes a file to 
 
 Moving items by affinity and into a chosen tab, and going back to the first tab, work in the game. The tests use a simulated stash, and these points are still open:
 
-- taking items from the stash, above all from the Maps tab and other special tabs
-- typing into the search box, and that "6 Mods" finds what it should
-- telling apart the tabs inside a folder
+- Juice Map, from the place of its button to using the orbs
+- taking items from the stash's special tabs
 - for sorting: tabs in folders and out of view, which are reached with the arrow keys
 - Ctrl+Shift+click to ignore affinities
 - the item rarity and monster effectiveness of waystones, whose places in the game's data can move with a patch

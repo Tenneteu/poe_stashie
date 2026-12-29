@@ -38,6 +38,10 @@ struct Win32Input {
         INPUT in[2] = {mouse(p, MOUSEEVENTF_LEFTDOWN), mouse(p, MOUSEEVENTF_LEFTUP)};
         SendInput(2, in, sizeof(INPUT));
     }
+    static void rightClick(POINT p) {
+        INPUT in[2] = {mouse(p, MOUSEEVENTF_RIGHTDOWN), mouse(p, MOUSEEVENTF_RIGHTUP)};
+        SendInput(2, in, sizeof(INPUT));
+    }
     static void key(int vk, bool press) {
         INPUT in{};
         in.type = INPUT_KEYBOARD;

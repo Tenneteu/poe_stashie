@@ -2,6 +2,7 @@
 //
 // Copyright (C) Tenneteu. Licensed under the GNU General Public License v3.0 (see LICENSE).
 #pragma once
+#include "Juice.h"
 #include "TakeRun.h"
 
 namespace stashie {
@@ -36,6 +37,9 @@ inline json buildDump(const Reading* s, const Options& o, const Result* run, con
         r["stash"]["items"] = json::array();
         for (auto& i : v.items) r["stash"]["items"].push_back({{"slot", {i.item.x, i.item.y}}, {"size", {i.item.w, i.item.h}}, {"stack", i.item.stack},
             {"name", i.item.name}, {"path", i.item.path}, {"rect", rect(i.box)}, {"highlighted", i.matched}});
+        const auto juice = juicePlan(*s);
+        r["juice"] = {{"shown", juice.map != nullptr}, {"orbs", juice.orbs}, {"missing", juice.missing}};
+        if (juice.map) r["juice"]["slot"] = {juice.map->x, juice.map->y};
         r["bag"] = json::array();
         const auto verdicts = judge(s->bag, o.rules, s->tabs, [&](int x, int y) { return o.isProtected(x, y); });
         constexpr const char* fates[] = {"moves", "no rule", "kept", "best waystone", "protected cell", "tab not found"};
@@ -44,7 +48,7 @@ inline json buildDump(const Reading* s, const Options& o, const Result* run, con
             const int rule = verdicts[n].rule;
             r["bag"].push_back({{"slot", {i.x, i.y}}, {"size", {i.w, i.h}}, {"stack", i.stack}, {"name", i.name}, {"unique_or_rare_name", i.unique},
                 {"path", i.path}, {"class", i.classId}, {"group", kGroups[static_cast<size_t>(i.group)].id}, {"rarity", i.rarity}, {"level", i.level},
-                {"tier", i.tier}, {"identified", i.identified}, {"corrupted", i.corrupted}, {"details_read", i.detailsRead}, {"mods", i.mods},
+                {"tier", i.tier}, {"identified", i.identified}, {"corrupted", i.corrupted}, {"mirrored", i.mirrored}, {"details_read", i.detailsRead}, {"mods", i.mods},
                 {"price_chaos", i.price}, {"affixes", i.affixes}, {"item_rarity", i.itemRarity}, {"effectiveness", i.effectiveness},
                 {"result", fates[static_cast<int>(verdicts[n].fate)]}, {"rule", rule < 0 ? "" : o.rules[rule].name}});
         }

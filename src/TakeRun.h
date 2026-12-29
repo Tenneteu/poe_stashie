@@ -185,7 +185,7 @@ public:
                 m_after = Phase::Type;
                 return aim(v.field, now);
             case Phase::Aim:
-                if (now - m_since < static_cast<uint64_t>(std::max(30, m_opt.cursorSettle)) || !plainKeys(now)) return;
+                if (now - m_since < static_cast<uint64_t>(std::max(30, m_opt.cursorSettle)) || !this->plainKeys(now)) return;
                 In::click(m_point);
                 m_since = now;
                 m_sent = 0;
@@ -253,11 +253,6 @@ private:
         std::wstring w(static_cast<size_t>(MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0)), L'\0');
         MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), static_cast<int>(w.size()));
         return w;
-    }
-    // Ctrl or Shift held by the player would turn the click or the text into something else.
-    bool plainKeys(uint64_t now) {
-        if (In::down(VK_CONTROL) || In::down(VK_SHIFT) || In::down(VK_MENU)) { this->m_modAt = now; return false; }
-        return now - this->m_modAt >= this->kModifierSettle;
     }
     void aim(const Box& b, uint64_t now) {
         // Left part of the field: the clear button is at its right end.

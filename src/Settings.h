@@ -32,6 +32,8 @@ struct Options {
     int clickDelay = 75, afterClick = 50, cursorSettle = 20, tabSettle = 150;   // milliseconds
     int offsetX = 0, offsetY = 0, scalePct = 100;      // left edge of the bag, where Quick Stash has its button
     bool showTake = true, skipCurrencyTab = true, showSearches = true;
+    bool showJuice = true;
+    int juiceX = 0, juiceY = 0;                        // offset of "Juice Map" from its place under the bag
     int takeX = 0, takeY = 0;                          // offset of the button over the search box
     std::vector<TabPath> takeBlocked;                  // no items are taken from these tabs and folders
     std::vector<SearchButton> searches = {sixMods()};
@@ -43,6 +45,7 @@ struct Options {
         clickDelay = std::clamp(clickDelay, 10, 500); afterClick = std::clamp(afterClick, 0, 500);
         cursorSettle = std::clamp(cursorSettle, 0, 200); tabSettle = std::clamp(tabSettle, 50, 1000);
         offsetX = std::clamp(offsetX, -600, 600); offsetY = std::clamp(offsetY, -400, 400); scalePct = std::clamp(scalePct, 70, 160);
+        juiceX = std::clamp(juiceX, -600, 600); juiceY = std::clamp(juiceY, -400, 400);
         takeX = std::clamp(takeX, -600, 600); takeY = std::clamp(takeY, -400, 400);
         runKey = std::clamp(runKey, 0, 254); stopKey = std::clamp(stopKey, 0, 254);
         for (auto& r : rules) {
@@ -108,10 +111,10 @@ struct IntField { const char* key; int Options::* field; };
 struct BoolField { const char* key; bool Options::* field; };
 inline constexpr IntField kInts[] = {{"run_key", &Options::runKey}, {"stop_key", &Options::stopKey}, {"click_delay_ms", &Options::clickDelay},
     {"after_click_ms", &Options::afterClick}, {"cursor_settle_ms", &Options::cursorSettle}, {"tab_settle_ms", &Options::tabSettle},
-    {"take_offset_x", &Options::takeX}, {"take_offset_y", &Options::takeY}, {"button_offset_x", &Options::offsetX}, {"button_offset_y", &Options::offsetY}, {"button_scale_pct", &Options::scalePct}};
+    {"juice_offset_x", &Options::juiceX}, {"juice_offset_y", &Options::juiceY}, {"take_offset_x", &Options::takeX}, {"take_offset_y", &Options::takeY}, {"button_offset_x", &Options::offsetX}, {"button_offset_y", &Options::offsetY}, {"button_scale_pct", &Options::scalePct}};
 inline constexpr BoolField kBools[] = {{"preview_only", &Options::previewOnly}, {"show_targets", &Options::showTargets},
     {"show_button", &Options::showButton}, {"ignore_affinity", &Options::ignoreAffinity}, {"return_to_tab", &Options::returnToTab},
-    {"show_take_button", &Options::showTake}, {"skip_currency_tab", &Options::skipCurrencyTab}, {"show_search_buttons", &Options::showSearches},
+    {"show_juice_button", &Options::showJuice}, {"show_take_button", &Options::showTake}, {"skip_currency_tab", &Options::skipCurrencyTab}, {"show_search_buttons", &Options::showSearches},
     {"right_click_stops", &Options::rightClickStops}, {"dump_runs", &Options::dumpRuns}};
 
 inline constexpr int kSettingsVersion = 2;   // files of 0.1.0 have no version
