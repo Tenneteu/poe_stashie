@@ -356,7 +356,7 @@ private:
         key("Stop key", o.stopKey);
         capture.update();
         ImGui::TextWrapped("The Transfer key also stops a run.");
-        ImGui::Checkbox("Right-click stops a run", &o.rightClickStops);
+        ImGui::TextWrapped("Any click of yours stops a run, and so does moving the mouse by more than 15 pixels. A slight touch does not count.");
         ImGui::SeparatorText("Tabs");
         ImGui::Checkbox("Ignore the game's tab affinities (Ctrl+Shift+click)", &o.ignoreAffinity);
         ImGui::Checkbox("Go back to the tab that was open before", &o.returnToTab);

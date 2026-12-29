@@ -71,8 +71,7 @@ template <class In> class Juicer : public Run<In> {
 public:
     using Base::running; using Base::stop;
     static constexpr int kArm = 80, kAnswer = 2500, kMaxOrbs = 8;
-    static constexpr int kMouseSlack = 15;            // pixels: a slight touch does not count as moving the mouse
-    static constexpr int kOwnInput = 60;              // ms in which a pressed button is the run's own click
+
     int modifiers() const { return m_now.affixes; }
     bool orbInHand() const { return m_inHand; }       // it stopped between taking an orb and using it
 
@@ -88,8 +87,7 @@ public:
         m_odd = m_same = m_gone = 0;
         m_seq = m_used = 0;
         m_seen.clear(); m_before.clear();
-        m_inHand = m_leftUp = m_pointed = false;
-        m_ownClick = m_ownMove = 0;
+        m_inHand = false;
         m_since = m_started;
         m_phase = Phase::Look;
         event("juice: " + state(m_now) + " at " + std::to_string(m_now.x) + "/" + std::to_string(m_now.y));
@@ -98,7 +96,7 @@ public:
     void tick(const ReadingPtr& s, const Around& a) {
         if (!running()) return;
         const auto now = In::now();
-        if (const char* why = playerActs(now)) return stop(why, false);
+        if (const char* why = this->playerActs(now)) return stop(why, false);
         // The orb in hand may be lost with the front window: do not click on with it.
         if (a.front != Front::Game && (m_phase == Phase::Armed || m_phase == Phase::OnMap)) return stop("the game left the front while an orb was in use", false);
         // The game may count the orb in hand as an item on the cursor.
@@ -113,8 +111,7 @@ public:
                 if (now - m_since < settle || !this->plainKeys(now)) return;
                 // The very last look before the orb is spent.
                 if (const auto* i = find(*s); !i || signature(*i) != m_before || !findOrb(s->stash, m_orb)) return stop("the waystone or the orb is no longer in its place");
-                this->m_ownRight = now;
-                In::rightClick(m_point);
+                this->rightClick();
                 m_inHand = true;
                 m_since = now;
                 m_phase = Phase::Armed;
@@ -122,14 +119,13 @@ public:
             case Phase::Armed: {
                 if (now - m_since < static_cast<uint64_t>(std::max(kArm, m_opt.afterClick))) return;
                 if (!pointAt(s->gridX + (m_now.x + .5f) * s->cell, s->gridY + (m_now.y + .5f) * s->cell)) return;
-                m_since = m_ownMove = now;
+                m_since = now;
                 m_phase = Phase::OnMap;
                 return;
             }
             case Phase::OnMap:
                 if (now - m_since < settle || !this->plainKeys(now)) return;
-                In::click(m_point);
-                m_ownClick = now;
+                this->click();
                 m_inHand = false;
                 ++m_used;
                 m_since = now;
@@ -154,8 +150,8 @@ private:
     std::string m_seen, m_before;          // the last reading of the waystone, and how it was before the orb
     TabPath m_path;
     int m_tab = -1, m_active = -1, m_odd = 0, m_same = 0, m_gone = 0, m_used = 0;
-    uint64_t m_since = 0, m_seq = 0, m_ownClick = 0, m_ownMove = 0;
-    bool m_inHand = false, m_leftUp = false, m_pointed = false;
+    uint64_t m_since = 0, m_seq = 0;
+    bool m_inHand = false;
 
     void ended() override { m_phase = Phase::Idle; }
     static std::string state(const Item& i) {
@@ -166,18 +162,6 @@ private:
     const Item* find(const Reading& s) const {
         for (auto& i : s.bag) if (i.x == m_now.x && i.y == m_now.y && i.path == m_now.path) return &i;
         return nullptr;
-    }
-    // Any click or real mouse movement of the player ends the run, in every phase. nullptr: nothing happened.
-    const char* playerActs(uint64_t now) {
-        const auto own = [&](uint64_t at) { return at && now - at <= kOwnInput; };
-        if (In::down(VK_RBUTTON) && !own(this->m_ownRight)) return "you clicked";
-        // The click on the button itself has to end first.
-        if (!In::down(VK_LBUTTON)) m_leftUp = true;
-        else if (m_leftUp && !own(m_ownClick)) return "you clicked";
-        // Until the run has moved the mouse for the first time, the hand may still come from the button.
-        POINT p{};
-        if (!m_pointed || now - m_ownMove < 30 || !In::cursor(p)) return nullptr;
-        return std::abs(p.x - m_point.x) > kMouseSlack || std::abs(p.y - m_point.y) > kMouseSlack ? "you moved the mouse" : nullptr;
     }
     // False: the run has stopped.
     bool newReading(const Reading& s, uint64_t now) {
@@ -190,8 +174,8 @@ private:
             if (++m_gone < 2) return true;
             if (m_phase != Phase::Answer || !s.cursorItems) { stop("the waystone is no longer in its place"); return false; }
             event("the waystone is on the cursor, putting it back");
-            In::click(m_point);
-            m_since = m_ownClick = now;
+            this->click();
+            m_since = now;
             m_phase = Phase::PutBack;
             return true;
         }
@@ -223,8 +207,7 @@ private:
         m_before = signature(m_now);
         event(std::string("use ") + kOrbs[static_cast<int>(m_orb)].name);
         if (!pointAt(orb->box.x + orb->box.w * .5f, orb->box.y + orb->box.h * .5f)) return;
-        m_since = m_ownMove = now;
-        m_pointed = true;
+        m_since = now;
         m_phase = Phase::OnOrb;
     }
 };

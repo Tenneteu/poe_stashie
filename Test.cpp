@@ -54,6 +54,7 @@ struct Sim {
     static inline std::optional<Item> onCursor;
     static inline std::vector<std::pair<uint64_t, Item>> later;      // the bag shows a change only after a moment
     static void rightClick(POINT p) {
+        mouse = p;
         if (front != Front::Game) ++strayInput;
         ++rightClicks;
         if (rightWorks) for (auto& i : state.stash.items) if (i.box.has(static_cast<float>(p.x), static_cast<float>(p.y))) { inHand = i.item.path; state.cursorItems = 1; }
@@ -103,6 +104,7 @@ struct Sim {
         }
     }
     static void click(POINT p) {
+        mouse = p;
         if (front != Front::Game) ++strayInput;
         for (auto& t : state.tabs) if (t.onScreen && p.x >= t.x && p.x < t.x + t.w && p.y >= t.y && p.y < t.y + t.h) {
             ++tabClicks;
@@ -342,6 +344,40 @@ static int settingsTests() {
     return 0;
 }
 
+// The player's hand on the mouse, the same for every run that moves something.
+template <class R, class Fill, class Done> static int mouseTests(Fill fill, const Options& o, Done done, int all) {
+    // Pixels per push and milliseconds between two pushes. Slight touches go on, real movement stops, slow movement too.
+    struct { int push, every; bool stops; } hands[] = {{1, 500, false}, {3, 500, false}, {-3, 500, false}, {12, 500, false}, {40, 500, true}, {-40, 500, true}, {5, 24, true}, {2, 16, true}};
+    for (auto& h : hands) {
+        fill(); R r; CHECK(r.start(Sim::state, o, nullptr).empty()); uint64_t next = Sim::clock + 40; POINT before = Sim::mouse; bool jumped = false;
+        Sim::run(r, [&](Around&) { jumped = jumped || Sim::mouse.x != before.x || Sim::mouse.y != before.y; if (jumped && Sim::clock >= next) { Sim::mouse.x += h.push; next = Sim::clock + h.every; } });
+        CHECK(!r.running() && Sim::keys.empty() && Sim::strayInput == 0);
+        CHECK(h.stops ? r.result().stopped == "you moved the mouse" && done() < all : r.result().stopped.empty() && done() == all);
+    }
+    // A push or a click at any moment: it stops within that frame or the next few, the mouse stays with the player.
+    int ended = 0;
+    for (int kind = 0; kind < 3; ++kind) for (int at = 2; at < 160; ++at) {
+        fill(); R r; CHECK(r.start(Sim::state, o, nullptr).empty()); int n = 0, was = 0; bool late = false; const POINT home = Sim::mouse;
+        Sim::run(r, [&](Around&) {
+            if (++n == at) was = done();
+            if (n >= at && n < at + 12) { if (kind == 0) Sim::mouse.y += 20; else Sim::keys.insert(kind == 1 ? VK_LBUTTON : VK_RBUTTON); }
+            if (n == at + 12) late = true;
+        });
+        Sim::keys.erase(VK_LBUTTON); Sim::keys.erase(VK_RBUTTON);
+        CHECK(!r.running() && Sim::keys.empty() && Sim::strayInput == 0);
+        if (n < at) continue;                                           // it was over before
+        if (r.result().stopped.empty()) { CHECK(kind == 0 && at < 20 || !late); continue; }   // before the first jump the hand may move
+        CHECK((!late || kind == 0 && at < 20) && r.result().stopped == (kind ? "you clicked" : "you moved the mouse") && done() <= was + 1);
+        CHECK(kind == 0 || Sim::mouse.x != home.x || Sim::mouse.y != home.y || !was);
+        ++ended;
+    }
+    CHECK(ended > 200);
+    // The button is still down from the click that started the run.
+    fill(); Sim::keys.insert(VK_LBUTTON); R r; int n = 0; CHECK(r.start(Sim::state, o, nullptr).empty());
+    Sim::run(r, [&](Around&) { if (++n == 5) Sim::keys.erase(VK_LBUTTON); }); CHECK(r.result().stopped.empty() && done() == all);
+    return 0;
+}
+
 static int runTests() {
     const auto jewelPath = pathOf("jeweldex"), currencyPath = pathOf("currencyritualsplinter"), ringPath = pathOf("fourring1");
     Options o;
@@ -409,6 +445,7 @@ static int runTests() {
         CHECK(r.start(Sim::state, p, nullptr).empty()); Sim::run(r);
         CHECK(r.done() == 4 && !Sim::shiftSeen && Sim::tabClicks == 0 && count(-1) == 4);
     }
+    if (mouseTests<Runner<Sim>>(fill, o, [] { return static_cast<int>(Sim::moved.size()); }, 4)) return 1;
     // Every stop releases the keys at once.
     for (int kind = 0; kind < 9; ++kind) {
         fill(); Runner<Sim> r;
@@ -527,6 +564,7 @@ static int takeTests() {
         Sim::run(r, [&](Around&) { if (!once && Sim::moved.size() == 2) { once = true; BagGrid g(Sim::state.bag); for (int x = 0; x < 12; ++x) for (int y = 0; y < 5; ++y) if (!g.used[y][x]) Sim::state.bag.push_back(item(jewel.c_str(), "B", x, y)); } });
         CHECK(!r.running() && r.done() == 2 && r.result().notes == std::vector<std::string>{"your bag is full"} && Sim::keys.empty());
     }
+    if (mouseTests<Taker<Sim>>([&] { fill(); }, o, [] { return static_cast<int>(Sim::moved.size()); }, 6)) return 1;
     // Every stop, and a change of tab, page or search, ends the run and releases the keys.
     for (int kind = 0; kind < 13; ++kind) {
         fill(); Taker<Sim> r; CHECK(r.start(Sim::state, o, nullptr).empty()); size_t at = 0;
@@ -663,23 +701,11 @@ static int juiceTests() {
         Sim::keys.erase(VK_RBUTTON); Sim::keys.erase(VK_LBUTTON);
         CHECK(!r.running() && !r.result().stopped.empty() && Sim::keys.empty() && Sim::usedOrbs.size() <= before + 1 && Sim::strayInput == 0);
     }
-    {   // A slight touch of the mouse in every frame does not stop it, 16 pixels do. A click counts even
-        // when "right-click stops" is off, and the button may still be down from the click that started it.
-        for (int off : {3, -3, 15, 16}) {
-            fill(0, 0); Juicer<Sim> r; CHECK(r.start(Sim::state, o, nullptr).empty()); POINT last{-999, 0};
-            Sim::run(r, [&](Around&) { if (Sim::mouse.x != last.x || Sim::mouse.y != last.y) { Sim::mouse.x += off; last = Sim::mouse; } });
-            CHECK(off == 16 ? r.result().stopped == "you moved the mouse" : r.result().stopped.empty() && used() == "TAREEE");
-        }
-        auto p = o; p.rightClickStops = false; p.afterClick = 400;       // slow: the orb stays in hand for many readings
-        { fill(0, 0); Juicer<Sim> r; CHECK(r.start(Sim::state, p, nullptr).empty()); Sim::run(r); CHECK(r.result().stopped.empty() && used() == "TAREEE"); }
-        for (int key : {VK_LBUTTON, VK_RBUTTON}) {
-            fill(0, 0); Juicer<Sim> r; int n = 0; CHECK(r.start(Sim::state, p, nullptr).empty());
-            Sim::run(r, [&](Around&) { if (++n == 30) Sim::keys.insert(key); }); Sim::keys.erase(key);
-            CHECK(r.result().stopped == "you clicked");
-        }
-        fill(0, 0); Sim::keys.insert(VK_LBUTTON); Juicer<Sim> r; int n = 0; CHECK(r.start(Sim::state, o, nullptr).empty());
-        Sim::run(r, [&](Around&) { if (++n == 5) Sim::keys.erase(VK_LBUTTON); }); CHECK(r.result().stopped.empty() && used() == "TAREEE");
+    {   // Slow: the orb stays in hand for many readings.
+        auto p = o; p.afterClick = 400;
+        fill(0, 0); Juicer<Sim> r; CHECK(r.start(Sim::state, p, nullptr).empty()); Sim::run(r); CHECK(r.result().stopped.empty() && used() == "TAREEE");
     }
+    if (mouseTests<Juicer<Sim>>([&] { fill(0, 0); }, o, [] { return static_cast<int>(Sim::usedOrbs.size()); }, 6)) return 1;
     {   // Shift or Ctrl held by the player: it waits.
         fill(2, 3); Juicer<Sim> r; int n = 0; CHECK(r.start(Sim::state, o, nullptr).empty());
         Sim::run(r, [&](Around&) { ++n; if (n == 5) Sim::keys.insert(VK_SHIFT); if (n == 60) { CHECK_VOID(Sim::rightClicks == 0); Sim::keys.erase(VK_SHIFT); } });
@@ -925,7 +951,7 @@ static int pluginTests() {
     CHECK(dll);
     for (auto name : {"CreatePlugin", "DestroyPlugin", "PluginSDK_AttachHost", "PluginSDK_BindImGui", "PluginSDK_GetInfo"}) CHECK(GetProcAddress(dll, name));
     auto info = reinterpret_cast<const PluginInfoAbi* (*)()>(GetProcAddress(dll, "PluginSDK_GetInfo"))();
-    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.4.0");
+    CHECK(std::string(info->id) == "poe_stashie" && std::string(info->version) == "0.4.1");
     auto made = reinterpret_cast<Plugin* (*)()>(GetProcAddress(dll, "CreatePlugin"))();
     CHECK(made && std::string(made->GetName()) == "poe_stashie");
     reinterpret_cast<void (*)(Plugin*)>(GetProcAddress(dll, "DestroyPlugin"))(made);

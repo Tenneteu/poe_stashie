@@ -28,6 +28,9 @@ struct Result {
 template <class In> class Run {
 public:
     static constexpr int kModifierSettle = 50, kFrontWait = 1500, kOtherWait = 500;
+    static constexpr int kMouseSlack = 15;            // pixels: a slight touch does not count as moving the mouse
+    static constexpr int kOwnInput = 30;              // ms until a click or a move of the run itself is through
+    static constexpr int kTouchEnds = 300;            // ms of rest after which a touch is forgotten
     virtual ~Run() { release(); }
     bool running() const { return m_running; }
     int done() const { return m_result.moved; }
@@ -46,11 +49,16 @@ protected:
     POINT m_point{}, m_cursor{};
     bool m_running = false, m_haveCursor = false, m_ctrlHeld = false, m_shiftHeld = false;
     int m_presses = 0, m_cursorSeen = 0;
-    uint64_t m_area = 0, m_started = 0, m_modAt = 0, m_cursorSeq = 0, m_ownRight = 0;
+    uint64_t m_area = 0, m_started = 0, m_modAt = 0, m_cursorSeq = 0;
+    uint64_t m_ownLeft = 0, m_ownRight = 0, m_ownMove = 0, m_touchAt = 0;
+    POINT m_home{}, m_seenAt{};            // where the mouse rested last, and where it was a frame ago
+    long m_driftX = 0, m_driftY = 0;       // how far the hand has pushed the mouse, over all the run's own jumps
+    bool m_leftUp = false, m_pointed = false;
     Front m_front = Front::Game;
     uint64_t m_awaySince = 0, m_otherSince = 0, m_activatedAt = 0;
 
     virtual void ended() {}          // the run is over: forget its work
+    virtual bool moveStops() const { return true; }
     // Why no run can start now, "" when one can.
     std::string refused(const Reading& s, HWND window) const {
         if (running()) return "Already running";
@@ -68,7 +76,10 @@ protected:
         m_started = In::now();
         m_haveCursor = In::cursor(m_cursor);
         m_shiftHeld = m_ctrlHeld = false;
-        m_modAt = m_cursorSeq = m_ownRight = 0;
+        m_modAt = m_cursorSeq = 0;
+        m_ownLeft = m_ownRight = m_ownMove = m_touchAt = 0;
+        m_driftX = m_driftY = 0;
+        m_leftUp = m_pointed = false;
         m_cursorSeen = m_presses = 0;
         m_front = Front::Game;
         m_awaySince = m_otherSince = m_activatedAt = 0;
@@ -81,8 +92,7 @@ protected:
         if (a.menuOpen) return no("the POEFixer menu was opened");
         if (!a.inGame || a.area != m_area) return no("you left the area");
         if (a.stopPressed) return no("stopped by you");
-        // A right-click of the run itself does not count.
-        if (m_opt.rightClickStops && In::down(VK_RBUTTON) && (!m_ownRight || now - m_ownRight > 60)) return no("stopped by right-click");
+        if (const char* why = playerActs(now)) return no(why, false);
         if (now - m_started > limit) return no("it took too long");
         if (!gameInFront(a.front, now)) return false;
         if (!s || now - s->at > 1500) return no("the bag could not be read");
@@ -94,6 +104,33 @@ protected:
         if (m_cursorSeen >= 4) return no("an item is on the cursor");
         return true;
     }
+    // How far the mouse is from where the run put it, or from where it has rested since. A pixel is rounding.
+    POINT pushed(uint64_t now) {
+        POINT p{};
+        if (!m_pointed || now - m_ownMove < kOwnInput || !In::cursor(p)) return {};
+        if (std::abs(p.x - m_seenAt.x) > 1 || std::abs(p.y - m_seenAt.y) > 1) { m_touchAt = now; m_seenAt = p; }
+        p.x -= m_home.x; p.y -= m_home.y;
+        return std::abs(p.x) > 1 || std::abs(p.y) > 1 ? p : POINT{};
+    }
+    void placed() { m_home = m_seenAt = m_point; m_ownMove = In::now(); }
+    // Any click of the player and any real mouse movement ends the run. nullptr: nothing happened.
+    const char* playerActs(uint64_t now) {
+        const auto own = [&](uint64_t at) { return at && now - at <= kOwnInput; };
+        if (In::down(VK_RBUTTON) && !own(m_ownRight)) return "you clicked";
+        // The click on the button that started the run has to end first.
+        if (!In::down(VK_LBUTTON)) m_leftUp = true;
+        else if (m_leftUp && !own(m_ownLeft)) return "you clicked";
+        if (!moveStops()) return nullptr;
+        // Until the run has moved the mouse for the first time, the hand may still come from the button.
+        const auto p = pushed(now);
+        if (std::abs(m_driftX + p.x) > kMouseSlack || std::abs(m_driftY + p.y) > kMouseSlack) return "you moved the mouse";
+        if (now - m_touchAt > kTouchEnds) { m_driftX = m_driftY = 0; m_home.x += p.x; m_home.y += p.y; }
+        return nullptr;
+    }
+    // The run's own clicks and jumps put the mouse back in place, so what the hand did before is added up.
+    void keepDrift() { const auto p = pushed(In::now()); m_driftX += p.x; m_driftY += p.y; }
+    void click() { keepDrift(); In::click(m_point); placed(); m_ownLeft = m_ownMove; }
+    void rightClick() { keepDrift(); In::rightClick(m_point); placed(); m_ownRight = m_ownMove; }
     // Input goes to the window in front, so nothing is pressed or clicked unless that is the game. Coming from
     // POEFixer's own overlay the game is brought to the front. Another program is never pushed aside.
     bool gameInFront(Front front, uint64_t now) {
@@ -140,9 +177,12 @@ protected:
     }
     // Moves the mouse to a place in the game window. False: the window is gone and the run has stopped.
     bool pointAt(float x, float y) {
+        keepDrift();
         m_point = {static_cast<LONG>(x), static_cast<LONG>(y)};
         if (!In::toScreen(m_window, m_point)) { stop("the game window was lost", false); return false; }
         In::move(m_point);
+        placed();
+        m_pointed = true;
         return true;
     }
     void finish(bool restoreCursor) {
@@ -199,7 +239,7 @@ public:
             case Phase::Switch: return beginSwitch(*s, now);
             case Phase::TabMove:
                 if (now - m_since < static_cast<uint64_t>(std::max(30, m_opt.cursorSettle))) return;
-                In::click(m_point);
+                this->click();
                 return awaitTab(now);
             case Phase::TabKeys: return pressKeys(now);
             case Phase::TabWait: return waitTab(*s, now);
@@ -210,7 +250,7 @@ public:
             case Phase::Space: return space(*s, now);
             case Phase::Settle:
                 if (now - m_since < static_cast<uint64_t>(m_opt.cursorSettle) || !holdModifiers(now, batch().tab >= 0 && m_opt.ignoreAffinity)) return;
-                In::click(m_point);
+                this->click();
                 m_lastClick = m_since = now;
                 m_phase = Phase::After;
                 return;

@@ -1,8 +1,8 @@
-# Stashie 0.4.0
+# Stashie 0.4.1
 
 A POEFixer plugin for Path of Exile 2 that sorts your bag into stash tabs by your own rules. For example, all jewels go to the tab "S3" and all essences to "Essence", with one click on **Transfer**. A second button takes items from the stash into the bag, your own search buttons fill the stash's search box, and **Juice Map** brings a waystone to six modifiers.
 
-![Simulated demo: choose a stash tab for each kind of item, mark bag cells that stay, then one click on Transfer sorts the bag](docs/stashie.gif)
+![Simulated demo: choose a stash tab for each kind of item, mark bag cells that stay, and one click on Transfer sorts the bag. Then the 6 Mods button finds finished waystones in the Maps tab, Transfer Filtered takes them into the bag, and Juice Map uses orbs on a waystone until it has six modifiers](docs/stashie.gif)
 
 > **Account risk.** This plugin moves items with automated mouse and keyboard input. The game's [terms of use](https://www.pathofexile.com/legal/terms-of-use-and-privacy-policy) forbid automation, and accounts can be closed for it. Use it at your own risk.
 
@@ -66,13 +66,15 @@ While the game's currency tab is open and a waystone in your bag has fewer than 
 
 The waystone is read again after every orb, and the next orb depends on what is really on it. With several waystones the one with the most modifiers comes first. Unique, corrupted, mirrored and unidentified waystones are left alone, and Greater and Perfect orbs are never used. If the tab does not hold enough orbs, the button is grey and says what is missing. Waystones in bag cells marked to stay count too.
 
-**Move the mouse or click to stop it.** A slight touch of up to 15 pixels does not count. It also stops when an orb changes nothing, and on everything listed below. If it stops with an orb in hand, that orb stays in hand.
+It stops when an orb changes nothing, and on everything listed below. If it stops with an orb in hand, that orb stays in hand.
 
 Under **Maps** you can hide the button or move it.
 
 ## Stopping a run
 
-Right-click, press the stop key (End) or the Transfer key. Input is only sent while the game is the window in front. After a click on Transfer the plugin brings the game back to the front first. A run also stops when another program stays in front, the inventory or stash closes, you change area, the POEFixer menu opens, an item is on the cursor, or POEFixer itself uses the mouse. If POEFixer cannot tell which tab is open, nothing is clicked. Taking items also stops when you open another tab or page, or change the search.
+**Move the mouse or click.** That stops both Transfer buttons and Juice Map at once, and no key stays pressed. A slight touch of up to 15 pixels does not count. The stop key (End) and the Transfer key work too. While a search text is typed, only a click or a key stops it.
+
+Input is only sent while the game is the window in front. After a click on Transfer the plugin brings the game back to the front first. A run also stops when another program stays in front, the inventory or stash closes, you change area, the POEFixer menu opens, an item is on the cursor, or POEFixer itself uses the mouse. If POEFixer cannot tell which tab is open, nothing is clicked. Taking items also stops when you open another tab or page, or change the search.
 
 **Preview only** under **Running** shows the targets and sends no input, also for the buttons at the stash and for Juice Map.
 

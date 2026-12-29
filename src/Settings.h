@@ -27,7 +27,7 @@ struct Options {
     std::array<std::array<bool, kCols>, kRows> keepCells{};
     std::vector<std::string> knownTabs;     // last seen names, so rules can be edited with the stash closed
     bool previewOnly = false, showTargets = false, showButton = true;
-    bool ignoreAffinity = true, returnToTab = true, rightClickStops = true, dumpRuns = true;
+    bool ignoreAffinity = true, returnToTab = true, dumpRuns = true;
     int runKey = 0, stopKey = VK_END;
     int clickDelay = 75, afterClick = 50, cursorSettle = 20, tabSettle = 150;   // milliseconds
     int offsetX = 0, offsetY = 0, scalePct = 100;      // left edge of the bag, where Quick Stash has its button
@@ -115,7 +115,7 @@ inline constexpr IntField kInts[] = {{"run_key", &Options::runKey}, {"stop_key",
 inline constexpr BoolField kBools[] = {{"preview_only", &Options::previewOnly}, {"show_targets", &Options::showTargets},
     {"show_button", &Options::showButton}, {"ignore_affinity", &Options::ignoreAffinity}, {"return_to_tab", &Options::returnToTab},
     {"show_juice_button", &Options::showJuice}, {"show_take_button", &Options::showTake}, {"skip_currency_tab", &Options::skipCurrencyTab}, {"show_search_buttons", &Options::showSearches},
-    {"right_click_stops", &Options::rightClickStops}, {"dump_runs", &Options::dumpRuns}};
+    {"dump_runs", &Options::dumpRuns}};
 
 inline constexpr int kSettingsVersion = 2;   // files of 0.1.0 have no version
 inline json toJson(const Options& o) {

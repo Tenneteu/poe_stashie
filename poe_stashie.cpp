@@ -227,7 +227,7 @@ struct Stashie final : Plugin {
             const bool taking = taker.running();
             const int done = taking ? taker.done() : runner.done(), total = taking ? taker.total() : runner.total();
             drawPanel(taking && v.search.set() ? takePos : pos, m, "Transferring " + std::to_string(done) + " / " + std::to_string(total),
-                      o.rightClickStops ? "right-click stops" : keyName(o.stopKey) + " stops", static_cast<float>(done) / std::max(1, total));
+                      "move the mouse to stop", static_cast<float>(done) / std::max(1, total));
             return;
         }
         if (now < messageUntil) {
@@ -326,4 +326,4 @@ struct Stashie final : Plugin {
 }
 extern "C" PLUGIN_API Plugin* CreatePlugin() { return new Stashie; }
 extern "C" PLUGIN_API void DestroyPlugin(Plugin* p) { delete p; }
-POEFIXER_PLUGIN_INFO("poe_stashie","Stashie","0.4.0","Tenneteu","Sorts your bag into stash tabs by your own rules, for example all jewels into one tab, with one click on Transfer.")
+POEFIXER_PLUGIN_INFO("poe_stashie","Stashie","0.4.1","Tenneteu","Sorts your bag into stash tabs by your own rules, for example all jewels into one tab, with one click on Transfer.")

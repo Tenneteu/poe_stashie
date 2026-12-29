@@ -47,7 +47,7 @@ public:
             case Phase::Space: return space(*s, now);
             case Phase::Settle:
                 if (now - m_since < static_cast<uint64_t>(m_opt.cursorSettle) || !this->holdModifiers(now, false)) return;
-                In::click(m_point);
+                this->click();
                 m_lastClick = m_since = now;
                 m_phase = Phase::After;
                 return;
@@ -186,7 +186,7 @@ public:
                 return aim(v.field, now);
             case Phase::Aim:
                 if (now - m_since < static_cast<uint64_t>(std::max(30, m_opt.cursorSettle)) || !this->plainKeys(now)) return;
-                In::click(m_point);
+                this->click();
                 m_since = now;
                 m_sent = 0;
                 m_phase = m_after;
@@ -243,6 +243,7 @@ private:
     uint64_t m_since = 0;
 
     void ended() override { letGo(); m_phase = Phase::Idle; }
+    bool moveStops() const override { return false; }      // typing does not need the mouse to stay
     void press(int vk) { In::key(vk, true); m_key = vk; }
     void letGo() {
         if (m_key) { In::key(m_key, false); m_key = 0; }
